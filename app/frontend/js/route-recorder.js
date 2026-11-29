@@ -687,9 +687,39 @@
         });
     }
 
-    async function sendReport(button) {
+    // 投稿中の表示。写真・ルート地図の投稿で1分以上かかることがあるので、
+    // くるくる回る印・「投稿中...」の点・経過秒数を動かし、止まっていないことが分かるようにする
+    function startSendingIndicator(button) {
+        const box = button.closest('.rr-modal-box');
+        const backBtn = box && box.querySelector('[data-act="back"]');
+        if (backBtn) backBtn.disabled = true;
         button.disabled = true;
-        button.textContent = '投稿中…';
+        button.innerHTML = '<span class="rr-spinner" aria-hidden="true"></span>投稿中<span class="rr-dots">.</span>';
+        const status = document.createElement('p');
+        status.className = 'rr-sending';
+        status.setAttribute('role', 'status');
+        const actions = box && box.querySelector('.modal-actions');
+        if (actions) actions.before(status);
+        const dots = button.querySelector('.rr-dots');
+        const started = Date.now();
+        const tick = () => {
+            const sec = Math.floor((Date.now() - started) / 1000);
+            dots.textContent = '.'.repeat(sec % 3 + 1);
+            status.textContent = `⏳ Chatworkに写真とルート地図を送っています（${sec}秒）。`
+                + (sec >= 20 ? '混み合っているときは1〜2分かかります。' : '')
+                + 'この画面のままお待ちください';
+        };
+        tick();
+        const timer = setInterval(tick, 1000);
+        return () => {
+            clearInterval(timer);
+            status.remove();
+            if (backBtn) backBtn.disabled = false;
+        };
+    }
+
+    async function sendReport(button) {
+        const stopIndicator = startSendingIndicator(button);
         const fd = new FormData();
         const segments = reportSource.segments.map(seg => seg.map(p => p.slice(0, 3)));
         fd.append('report', JSON.stringify({ ...pendingReport, segments }));
@@ -699,6 +729,7 @@
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.detail || `送信に失敗しました（${res.status}）`);
 
+            stopIndicator();
             saveRoomChoice(pendingReport.room_ids);
             const cw = data.chatwork || {};
             const cwRooms = cw.rooms || [];
@@ -729,6 +760,7 @@
             if (typeof loadActivitiesOnMap === 'function') loadActivitiesOnMap();
             if (typeof loadMyActivities === 'function') loadMyActivities();
         } catch (err) {
+            stopIndicator();
             if (err.message !== 'Unauthorized') {
                 alert(err.message + '\n記録は端末に残っているので、もう一度「投稿する」を押せます。');
             }

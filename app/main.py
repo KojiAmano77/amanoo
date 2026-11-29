@@ -21,6 +21,7 @@ from email_validator import validate_email, EmailNotValidError
 from fastapi.concurrency import run_in_threadpool
 import chatwork_service
 import sheet_service
+import poster
 from activity_report import (
     REPORT_ACTIVITY_TYPES, ActivityReport, build_message, build_memo, build_gpx, clean_segments, lonlat_only, parse_date,
 )
@@ -223,6 +224,9 @@ app.add_middleware(
 
 # データベースの初期化
 create_tables()
+
+# 選挙ポスター貼りの報告（/poster, /api/poster/...）
+app.include_router(poster.router)
 
 @app.get("/favicon.ico")
 async def favicon():

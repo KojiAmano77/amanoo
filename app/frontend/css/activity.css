@@ -42,6 +42,13 @@ body {
     text-decoration: none;
     margin-left: 16px;
 }
+
+#poster-link {
+    font-size: 1.5rem;
+    color: #1565C0;
+    text-decoration: none;
+    margin-left: 16px;
+}
 .container {
     max-width: 1200px;
     margin: 0 auto;
@@ -1396,4 +1403,24 @@ button:active {
     line-height: 1.7;
     text-align: center;
     color: #6d4c41; /* 黒背景で読めるが、まぶしくない暗めの色 */
+}
+
+/* 活動報告の投稿中表示（くるくる回る印・動く点・経過秒数） */
+.rr-spinner {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    margin-right: 6px;
+    vertical-align: -2px;
+    border: 2px solid rgba(255, 255, 255, 0.45);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: rr-spin 0.8s linear infinite;
+}
+/* 点の数が変わっても文字の位置がずれないよう幅を固定する */
+.rr-dots { display: inline-block; width: 1.4em; text-align: left; }
+.rr-sending { font-size: 13px; color: #555; margin: 8px 0 0; line-height: 1.5; }
+@keyframes rr-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+    .rr-spinner { animation-duration: 2.4s; }
 }

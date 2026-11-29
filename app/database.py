@@ -111,6 +111,57 @@ class AccountRequest(Base):
     decided_at = Column(DateTime, nullable=True)
 
 
+class PosterElection(Base):
+    """ポスター貼り：選挙ごとの掲示板セット。token を含むURLを配れば、ログインなしで報告できる"""
+    __tablename__ = "poster_elections"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(100), nullable=False)
+    token = Column(String(64), unique=True, index=True, nullable=False)  # 報告用URLの合言葉
+    is_active = Column(Boolean, default=True, nullable=False)            # False なら報告を受け付けない
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    boards = relationship("PosterBoard", back_populates="election", cascade="all, delete-orphan")
+    photos = relationship("PosterPhoto", back_populates="election", cascade="all, delete-orphan")
+
+
+class PosterBoard(Base):
+    """ポスター掲示板1か所（MyMapのピン1つ）"""
+    __tablename__ = "poster_boards"
+
+    id = Column(Integer, primary_key=True, index=True)
+    election_id = Column(Integer, ForeignKey("poster_elections.id"), nullable=False, index=True)
+    number = Column(String(50), nullable=False)       # 掲示板番号（ピン名の先頭の番号。無ければピン名）
+    name = Column(String(255), nullable=False)        # ピン名そのまま
+    description = Column(Text, nullable=True)         # ピンの説明（住所など）
+    latitude = Column(Float, nullable=False)
+    longitude = Column(Float, nullable=False)
+    sort_key = Column(Integer, default=0, nullable=False)
+
+    election = relationship("PosterElection", back_populates="boards")
+    photos = relationship("PosterPhoto", back_populates="board")
+
+
+class PosterPhoto(Base):
+    """撮影された写真。board_id が入っていれば、その掲示板は貼り終わり"""
+    __tablename__ = "poster_photos"
+
+    id = Column(Integer, primary_key=True, index=True)
+    election_id = Column(Integer, ForeignKey("poster_elections.id"), nullable=False, index=True)
+    board_id = Column(Integer, ForeignKey("poster_boards.id"), nullable=True, index=True)
+    reporter = Column(String(50), nullable=False)
+    latitude = Column(Float, nullable=True)
+    longitude = Column(Float, nullable=True)
+    accuracy_m = Column(Float, nullable=True)
+    address = Column(String(255), nullable=True)
+    distance_m = Column(Float, nullable=True)         # 撮影位置から掲示板までの距離
+    file_name = Column(String(100), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    election = relationship("PosterElection", back_populates="photos")
+    board = relationship("PosterBoard", back_populates="photos")
+
+
 def get_db():
     db = SessionLocal()
     try:

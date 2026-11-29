@@ -11,6 +11,8 @@ env/
 
 # Data
 data/receipts.csv
+# ポスター貼りの写真（サーバーにだけ置く）
+app/uploads/
 *.db
 *.sqlite3
 

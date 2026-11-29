@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>選挙ポスター貼り 管理</title>
+<link rel="stylesheet" href="/static/css/poster.css?v=3">
+</head>
+<body>
+<div class="admin">
+  <h1>選挙ポスター貼り <a href="/activity">← 活動記録マップへ</a></h1>
+
+  <div class="card" id="newCard">
+    <h2>選挙を追加</h2>
+    <div class="new-row">
+      <input type="text" id="newName" maxlength="100" placeholder="例：2027年 岡崎市議会議員選挙">
+      <button class="sbtn primary" id="createBtn">追加</button>
+    </div>
+    <details class="help" style="margin-top:10px">
+      <summary>使い方</summary>
+      <ol>
+        <li>Googleマイマップに掲示板の位置をピン留めします。ピン名は <code>12-3 ○○公民館前</code> のように<b>掲示板番号から始めて</b>ください。</li>
+        <li>マイマップのメニュー（︙）→「KML/KMZ にエクスポート」でファイルを保存します。</li>
+        <li>ここで選挙を追加し、「KML/KMZを取り込む」でそのファイルを選びます。ピンを追加・修正したら、もう一度取り込めば番号で照合して更新されます（貼り終わった記録は消えません）。</li>
+        <li>表示される「報告用URL」を党員の皆さんに配ります。ログインは不要で、最初に名前を入れるだけで使えます。</li>
+      </ol>
+    </details>
+  </div>
+
+  <div id="elections"></div>
+</div>
+
+<input type="file" id="kmlFile" accept=".kml,.kmz,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz" hidden>
+<div class="toast hidden" id="toast"></div>
+<script src="/static/js/poster-admin.js?v=2"></script>
+</body>
+</html>

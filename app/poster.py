@@ -1,0 +1,476 @@
+"""選挙ポスター貼りの報告機能
+
+- 管理（ログイン必須）: 選挙の作成、MyMapから書き出したKML/KMZで掲示板を取り込み、写真の付け替え・削除
+- 報告（合言葉付きURL、ログイン不要）: 写真を撮って送ると、選んだ掲示板が「貼り終わり」になる
+"""
+import io
+import math
+import os
+import re
+import secrets
+import unicodedata
+import uuid
+import zipfile
+import xml.etree.ElementTree as ET
+from datetime import datetime
+from typing import Dict, List, Optional
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from auth import get_current_user
+from database import PosterBoard, PosterElection, PosterPhoto, User, get_db
+
+router = APIRouter()
+
+FRONTEND_DIR = os.path.join(os.path.dirname(__file__), "frontend")
+PHOTO_DIR = os.getenv("POSTER_PHOTO_DIR", os.path.join(os.path.dirname(__file__), "uploads", "poster"))
+MAX_PHOTO_BYTES = 8 * 1024 * 1024
+MAX_KML_BYTES = 20 * 1024 * 1024
+
+
+# ---------------------------------------------------------------- 共通
+
+def _distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371000
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def _iso(dt: Optional[datetime]) -> Optional[str]:
+    # DBにはUTCで入っているので、画面側で日本時間に直せるよう Z を付ける
+    return dt.isoformat() + "Z" if dt else None
+
+
+def _require_manager(user: User) -> None:
+    if not (user.is_admin or user.is_editor):
+        raise HTTPException(status_code=403, detail="管理者または記録編集者の権限が必要です")
+
+
+def _get_election(db: Session, election_id: int) -> PosterElection:
+    election = db.query(PosterElection).filter(PosterElection.id == election_id).first()
+    if not election:
+        raise HTTPException(status_code=404, detail="選挙が見つかりません")
+    return election
+
+
+def _get_election_by_token(db: Session, token: str) -> PosterElection:
+    election = db.query(PosterElection).filter(PosterElection.token == token).first()
+    if not election:
+        raise HTTPException(status_code=404, detail="URLが正しくありません")
+    return election
+
+
+def _photo_path(file_name: str) -> str:
+    return os.path.join(PHOTO_DIR, file_name)
+
+
+def _remove_photo_file(file_name: str) -> None:
+    try:
+        os.remove(_photo_path(file_name))
+    except FileNotFoundError:
+        pass
+
+
+def _board_status(db: Session, election: PosterElection) -> List[dict]:
+    """掲示板ごとに、最初に貼り終わった写真の情報を付けて返す"""
+    photos = (
+        db.query(PosterPhoto)
+        .filter(PosterPhoto.election_id == election.id, PosterPhoto.board_id.isnot(None))
+        .order_by(PosterPhoto.created_at)
+        .all()
+    )
+    by_board: Dict[int, List[PosterPhoto]] = {}
+    for p in photos:
+        by_board.setdefault(p.board_id, []).append(p)
+
+    boards = db.query(PosterBoard).filter(PosterBoard.election_id == election.id).order_by(PosterBoard.sort_key).all()
+    result = []
+    for b in boards:
+        done = by_board.get(b.id, [])
+        first = done[0] if done else None
+        result.append({
+            "id": b.id,
+            "number": b.number,
+            "name": b.name,
+            "description": b.description,
+            "lat": b.latitude,
+            "lon": b.longitude,
+            "done": bool(first),
+            "done_at": _iso(first.created_at) if first else None,
+            "done_by": first.reporter if first else None,
+            "photo_ids": [p.id for p in done],
+        })
+    return result
+
+
+# ---------------------------------------------------------------- KML/KMZ の読み込み
+
+_NUMBER_RE = re.compile(r"^\s*(?:No\.?|NO\.?|no\.?|№|#|第)?\s*(\d+(?:\s*[-‐‑–—−ーの]\s*\d+)*)")
+
+
+def _board_number(name: str) -> Optional[str]:
+    """ピン名の先頭にある番号（例: 「12-3 ○○公民館前」→「12-3」）。全角数字も可"""
+    m = _NUMBER_RE.match(unicodedata.normalize("NFKC", name))
+    if not m:
+        return None
+    return re.sub(r"\s*[-‐‑–—−ーの]\s*", "-", m.group(1))
+
+
+def _natural_key(text: str):
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.split(r"(\d+)", text) if t]
+
+
+def _strip_html(text: Optional[str]) -> Optional[str]:
+    if not text:
+        return None
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = text.strip()
+    return text[:2000] or None
+
+
+def _read_kml_bytes(data: bytes, filename: str) -> bytes:
+    if data[:2] == b"PK":  # KMZ（zip）
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                kmls = [i for i in zf.infolist() if i.filename.lower().endswith(".kml")]
+                if not kmls:
+                    raise HTTPException(status_code=400, detail="KMZの中にKMLが見つかりません")
+                info = next((i for i in kmls if os.path.basename(i.filename).lower() == "doc.kml"), kmls[0])
+                if info.file_size > MAX_KML_BYTES:
+                    raise HTTPException(status_code=400, detail="KMLが大きすぎます")
+                return zf.read(info)
+        except zipfile.BadZipFile:
+            raise HTTPException(status_code=400, detail="KMZファイルが壊れています")
+    return data
+
+
+def parse_kml_boards(data: bytes, filename: str = "") -> List[dict]:
+    """KMLのポイント（Placemark）を掲示板として取り出す。線や面のピンは無視する"""
+    kml = _read_kml_bytes(data, filename)
+    if b"<!ENTITY" in kml:
+        raise HTTPException(status_code=400, detail="このKMLは読み込めません")
+    try:
+        root = ET.fromstring(kml)
+    except ET.ParseError:
+        raise HTTPException(status_code=400, detail="KML/KMZファイルとして読み込めません")
+
+    boards = []
+    for pm in root.iter():
+        if not pm.tag.endswith("Placemark"):
+            continue
+        coords_el = pm.find(".//{*}Point/{*}coordinates")
+        if coords_el is None or not (coords_el.text or "").strip():
+            continue
+        try:
+            lon, lat = [float(v) for v in coords_el.text.strip().split(",")[:2]]
+        except ValueError:
+            continue
+        name = (pm.findtext("{*}name") or "").strip() or f"{lat:.5f},{lon:.5f}"
+        boards.append({
+            "name": name[:255],
+            "number": (_board_number(name) or name)[:50],
+            "description": _strip_html(pm.findtext("{*}description")),
+            "lat": lat,
+            "lon": lon,
+        })
+    if not boards:
+        raise HTTPException(status_code=400, detail="ピン（地点）が1つも見つかりませんでした")
+
+    # 番号の重複（番号の無いピン名が同じ等）は区別できるよう印を付ける
+    seen: Dict[str, int] = {}
+    for b in boards:
+        n = seen.get(b["number"], 0) + 1
+        seen[b["number"]] = n
+        if n > 1:
+            b["number"] = f'{b["number"]}({n})'[:50]
+    boards.sort(key=lambda b: _natural_key(b["number"]))
+    return boards
+
+
+# ---------------------------------------------------------------- 画面
+
+@router.get("/poster")
+async def poster_admin_page():
+    return FileResponse(os.path.join(FRONTEND_DIR, "poster-admin.html"))
+
+
+@router.get("/poster/{token}")
+async def poster_report_page(token: str):
+    return FileResponse(os.path.join(FRONTEND_DIR, "poster.html"))
+
+
+# ---------------------------------------------------------------- 管理API（ログイン必須）
+
+class ElectionCreate(BaseModel):
+    name: str
+
+
+class ElectionUpdate(BaseModel):
+    name: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class PhotoUpdate(BaseModel):
+    board_id: Optional[int] = None
+
+
+def _election_summary(db: Session, e: PosterElection) -> dict:
+    total = db.query(PosterBoard).filter(PosterBoard.election_id == e.id).count()
+    done = (
+        db.query(PosterPhoto.board_id)
+        .filter(PosterPhoto.election_id == e.id, PosterPhoto.board_id.isnot(None))
+        .distinct().count()
+    )
+    # 「掲示板を選ばず写真だけ送る」で届き、まだ掲示板に割り当てられていない写真
+    unassigned = (
+        db.query(PosterPhoto)
+        .filter(PosterPhoto.election_id == e.id, PosterPhoto.board_id.is_(None))
+        .count()
+    )
+    return {
+        "id": e.id,
+        "name": e.name,
+        "token": e.token,
+        "is_active": e.is_active,
+        "created_at": _iso(e.created_at),
+        "board_count": total,
+        "done_count": done,
+        "unassigned_count": unassigned,
+    }
+
+
+@router.get("/api/poster/elections")
+async def list_elections(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    elections = db.query(PosterElection).order_by(PosterElection.created_at.desc()).all()
+    return {
+        "can_manage": bool(current_user.is_admin or current_user.is_editor),
+        "can_delete": bool(current_user.is_admin),
+        "elections": [_election_summary(db, e) for e in elections],
+    }
+
+
+@router.post("/api/poster/elections", status_code=201)
+async def create_election(body: ElectionCreate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _require_manager(current_user)
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="選挙名を入力してください")
+    election = PosterElection(name=name[:100], token=secrets.token_urlsafe(12))
+    db.add(election)
+    db.commit()
+    db.refresh(election)
+    return _election_summary(db, election)
+
+
+@router.put("/api/poster/elections/{election_id}")
+async def update_election(election_id: int, body: ElectionUpdate,
+                          current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _require_manager(current_user)
+    election = _get_election(db, election_id)
+    if body.name is not None and body.name.strip():
+        election.name = body.name.strip()[:100]
+    if body.is_active is not None:
+        election.is_active = body.is_active
+    db.commit()
+    return _election_summary(db, election)
+
+
+@router.post("/api/poster/elections/{election_id}/reset-token")
+async def reset_election_token(election_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """URLが外部に漏れたときに作り直す（古いURLは使えなくなる）"""
+    _require_manager(current_user)
+    election = _get_election(db, election_id)
+    election.token = secrets.token_urlsafe(12)
+    db.commit()
+    return _election_summary(db, election)
+
+
+@router.delete("/api/poster/elections/{election_id}", status_code=204)
+async def delete_election(election_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="管理者権限が必要です")
+    election = _get_election(db, election_id)
+    file_names = [p.file_name for p in election.photos]
+    db.delete(election)
+    db.commit()
+    for f in file_names:
+        _remove_photo_file(f)
+
+
+@router.post("/api/poster/elections/{election_id}/boards")
+async def import_boards(election_id: int, file: UploadFile = File(...),
+                        current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """KML/KMZで掲示板を取り込む。同じ番号の掲示板は位置・名前を更新し、
+    ファイルから消えた掲示板は、写真が無ければ削除・写真があれば残す"""
+    _require_manager(current_user)
+    election = _get_election(db, election_id)
+    data = await file.read(MAX_KML_BYTES + 1)
+    if len(data) > MAX_KML_BYTES:
+        raise HTTPException(status_code=400, detail="ファイルが大きすぎます（20MBまで）")
+    parsed = parse_kml_boards(data, file.filename or "")
+
+    existing = {b.number: b for b in db.query(PosterBoard).filter(PosterBoard.election_id == election.id).all()}
+    added = updated = removed = kept = 0
+    for i, item in enumerate(parsed):
+        board = existing.pop(item["number"], None)
+        if board:
+            updated += 1
+        else:
+            board = PosterBoard(election_id=election.id, number=item["number"])
+            db.add(board)
+            added += 1
+        board.name = item["name"]
+        board.description = item["description"]
+        board.latitude = item["lat"]
+        board.longitude = item["lon"]
+        board.sort_key = i
+
+    for board in existing.values():
+        has_photo = db.query(PosterPhoto).filter(PosterPhoto.board_id == board.id).first() is not None
+        if has_photo:
+            board.sort_key = len(parsed) + kept
+            kept += 1
+        else:
+            db.delete(board)
+            removed += 1
+    db.commit()
+    return {"added": added, "updated": updated, "removed": removed, "kept": kept,
+            "election": _election_summary(db, election)}
+
+
+@router.get("/api/poster/elections/{election_id}/photos")
+async def list_photos(election_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    election = _get_election(db, election_id)
+    boards = {b.id: b for b in election.boards}
+    photos = db.query(PosterPhoto).filter(PosterPhoto.election_id == election.id).order_by(PosterPhoto.created_at.desc()).all()
+    return [{
+        "id": p.id,
+        "board_id": p.board_id,
+        "board_number": boards[p.board_id].number if p.board_id in boards else None,
+        "board_name": boards[p.board_id].name if p.board_id in boards else None,
+        "reporter": p.reporter,
+        "lat": p.latitude,
+        "lon": p.longitude,
+        "accuracy_m": p.accuracy_m,
+        "address": p.address,
+        "distance_m": p.distance_m,
+        "created_at": _iso(p.created_at),
+    } for p in photos]
+
+
+@router.put("/api/poster/photos/{photo_id}")
+async def reassign_photo(photo_id: int, body: PhotoUpdate,
+                         current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """写真の掲示板を付け替える（board_id を空にすると「掲示板なし」に戻す）"""
+    _require_manager(current_user)
+    photo = db.query(PosterPhoto).filter(PosterPhoto.id == photo_id).first()
+    if not photo:
+        raise HTTPException(status_code=404, detail="写真が見つかりません")
+    if body.board_id is None:
+        photo.board_id = None
+        photo.distance_m = None
+    else:
+        board = db.query(PosterBoard).filter(PosterBoard.id == body.board_id,
+                                             PosterBoard.election_id == photo.election_id).first()
+        if not board:
+            raise HTTPException(status_code=400, detail="掲示板が見つかりません")
+        photo.board_id = board.id
+        photo.distance_m = (round(_distance_m(photo.latitude, photo.longitude, board.latitude, board.longitude), 1)
+                            if photo.latitude is not None and photo.longitude is not None else None)
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/api/poster/photos/{photo_id}", status_code=204)
+async def delete_photo(photo_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _require_manager(current_user)
+    photo = db.query(PosterPhoto).filter(PosterPhoto.id == photo_id).first()
+    if not photo:
+        raise HTTPException(status_code=404, detail="写真が見つかりません")
+    file_name = photo.file_name
+    db.delete(photo)
+    db.commit()
+    _remove_photo_file(file_name)
+
+
+# ---------------------------------------------------------------- 報告API（合言葉付きURL、ログイン不要）
+
+@router.get("/api/poster/t/{token}")
+async def get_report_data(token: str, db: Session = Depends(get_db)):
+    election = _get_election_by_token(db, token)
+    return {
+        "name": election.name,
+        "is_active": election.is_active,
+        "boards": _board_status(db, election),
+    }
+
+
+@router.post("/api/poster/t/{token}/photos", status_code=201)
+async def upload_photo(
+    token: str,
+    photo: UploadFile = File(...),
+    reporter: str = Form(...),
+    lat: Optional[float] = Form(None),
+    lon: Optional[float] = Form(None),
+    accuracy: Optional[float] = Form(None),
+    address: Optional[str] = Form(None),
+    board_id: Optional[int] = Form(None),
+    db: Session = Depends(get_db),
+):
+    election = _get_election_by_token(db, token)
+    if not election.is_active:
+        raise HTTPException(status_code=403, detail="この選挙の報告受付は終了しています")
+    reporter = reporter.strip()
+    if not reporter:
+        raise HTTPException(status_code=400, detail="名前を入力してください")
+
+    data = await photo.read(MAX_PHOTO_BYTES + 1)
+    if len(data) > MAX_PHOTO_BYTES:
+        raise HTTPException(status_code=400, detail="写真が大きすぎます")
+    if data[:3] != b"\xff\xd8\xff":
+        raise HTTPException(status_code=400, detail="JPEG画像を送ってください")
+
+    board = None
+    distance = None
+    if board_id is not None:
+        board = db.query(PosterBoard).filter(PosterBoard.id == board_id, PosterBoard.election_id == election.id).first()
+        if not board:
+            raise HTTPException(status_code=400, detail="掲示板が見つかりません")
+        if lat is not None and lon is not None:
+            distance = round(_distance_m(lat, lon, board.latitude, board.longitude), 1)
+
+    os.makedirs(PHOTO_DIR, exist_ok=True)
+    file_name = f"{election.id}_{datetime.utcnow():%Y%m%d%H%M%S}_{uuid.uuid4().hex[:8]}.jpg"
+    with open(_photo_path(file_name), "wb") as f:
+        f.write(data)
+
+    record = PosterPhoto(
+        election_id=election.id,
+        board_id=board.id if board else None,
+        reporter=reporter[:50],
+        latitude=lat,
+        longitude=lon,
+        accuracy_m=accuracy,
+        address=(address or "").strip()[:255] or None,
+        distance_m=distance,
+        file_name=file_name,
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return {"id": record.id, "board_id": record.board_id, "board_number": board.number if board else None}
+
+
+@router.get("/api/poster/t/{token}/photos/{photo_id}.jpg")
+async def get_photo(token: str, photo_id: int, db: Session = Depends(get_db)):
+    election = _get_election_by_token(db, token)
+    photo = db.query(PosterPhoto).filter(PosterPhoto.id == photo_id, PosterPhoto.election_id == election.id).first()
+    if not photo or not os.path.exists(_photo_path(photo.file_name)):
+        raise HTTPException(status_code=404, detail="写真が見つかりません")
+    return FileResponse(_photo_path(photo.file_name), media_type="image/jpeg")
