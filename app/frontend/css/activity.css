@@ -49,6 +49,13 @@ body {
     text-decoration: none;
     margin-left: 16px;
 }
+/* ほかの Font Awesome のアイコンと同じ大きさ・高さにそろえる */
+#poster-link .poster-board-icon {
+    width: 1.15em;
+    height: 1.15em;
+    fill: currentColor;
+    vertical-align: -0.2em;
+}
 .container {
     max-width: 1200px;
     margin: 0 auto;

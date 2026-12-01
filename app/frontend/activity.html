@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" integrity="sha384-5e2ESR8Ycmos6g3gAKr1Jvwye8sW4U1u/cAKulfVJnkakCcMqhOudbtPnvJ+nbv7" crossorigin="anonymous" />
-    <link rel="stylesheet" href="/static/css/activity.css?v=15">
+    <link rel="stylesheet" href="/static/css/activity.css?v=16">
 </head>
 <body>
     <div class="container">
@@ -19,10 +19,20 @@
             <a href="/where" id="where-link" title="いまどこ町名（現在地の町名を表示）">
                 <i class="fa-solid fa-signs-post"></i>
             </a>
-            <!-- 選挙ポスター貼り：選挙が近づくまでメンバーに見せない（2026-11-29）。
-                 表示するときは下の hidden を外すだけ。/poster はURLを直接開けば今も使える -->
-            <a href="/poster" id="poster-link" title="選挙ポスター貼り（掲示板の進捗・報告用URL）" hidden>
-                <i class="fa-solid fa-table-cells"></i>
+            <a href="/poster" id="poster-link" title="選挙ポスター貼り（掲示板の進捗・報告用URL）">
+                <!-- 選挙ポスター掲示板（区画が並んだ板と2本の脚）。色は #poster-link の color を使う -->
+                <svg class="poster-board-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="2" y="3" width="4.25" height="5.5" rx=".6"/>
+                    <rect x="7.25" y="3" width="4.25" height="5.5" rx=".6"/>
+                    <rect x="12.5" y="3" width="4.25" height="5.5" rx=".6"/>
+                    <rect x="17.75" y="3" width="4.25" height="5.5" rx=".6"/>
+                    <rect x="2" y="9.5" width="4.25" height="5.5" rx=".6"/>
+                    <rect x="7.25" y="9.5" width="4.25" height="5.5" rx=".6"/>
+                    <rect x="12.5" y="9.5" width="4.25" height="5.5" rx=".6"/>
+                    <rect x="17.75" y="9.5" width="4.25" height="5.5" rx=".6"/>
+                    <rect x="4.5" y="15" width="2" height="7" rx=".5"/>
+                    <rect x="17.5" y="15" width="2" height="7" rx=".5"/>
+                </svg>
             </a>
             <div class="user-info">
                 <span class="user-avatar">👤</span>
