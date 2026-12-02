@@ -39,7 +39,28 @@
   };
   const navUrl = b => `https://www.google.com/maps/dir/?api=1&destination=${b.lat},${b.lon}`;
   const label = b => `No.${b.number}`;
-  const placeName = b => (b.name !== b.number ? b.name.replace(b.number, "").replace(/^[\s\-:：.。、]+/, "") : "") || (b.description || "").split("\n")[0];
+  // マイマップの表の列（投票区・住所・ヒントなど）。サーバーで「名前: 値」の行から分けてある
+  const fieldOf = (b, ...keys) => {
+    for (const k of keys) {
+      const f = (b.fields || []).find(x => x.key === k);
+      if (f) return f.value;
+    }
+    return "";
+  };
+  const placeName = b => fieldOf(b, "ヒント", "場所", "設置場所", "住所")
+    || (b.name !== b.number ? b.name.replace(b.number, "").replace(/^[\s\-:：.。、]+/, "") : "")
+    || (b.fields && b.fields.length ? "" : (b.description || "").split("\n")[0]);
+  const subInfo = b => [fieldOf(b, "住所"), fieldOf(b, "投票区")].filter(Boolean).join("　");
+
+  // グループの色（色の見分けやすさを優先した20色）。グループ未設定は灰色
+  const GROUP_COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#42d4f4", "#f032e6", "#9a6324",
+    "#808000", "#000075", "#469990", "#800000", "#bfef45", "#dcbeff", "#ffe119", "#fabed4", "#aaffc3", "#ffd8b1", "#a9a9a9", "#000000"];
+  const gColor = g => (g ? GROUP_COLORS[(g - 1) % GROUP_COLORS.length] : "#9e9e9e");
+  const gName = g => (g ? `${g}組` : "組なし");
+  const GROUP_KEY = `poster-group-${TOKEN}`;   // 自分の担当グループ（端末に保存）
+  let myGroup = 0;   // 0 = すべて
+  try { myGroup = parseInt(localStorage.getItem(GROUP_KEY), 10) || 0; } catch (_) {}
+  const inMyGroup = b => !myGroup || b.group === myGroup;
 
   let toastTimer = null;
   function toast(msg, ms = 3000) {
@@ -68,17 +89,42 @@
     $("electionName").textContent = data.name;
     document.title = `${data.name} ポスター貼り`;
     if (!active) fatal("この選挙の報告受付は終了しました。一覧と地図は見られます。");
+    renderGroupSelect();
+    renderAll();
+  }
+
+  function renderAll() {
     renderProgress();
     renderList();
     renderMap();
     renderNearest();
   }
 
+  // 担当グループの選択。選ぶと進捗・一覧・地図・「いちばん近い未完了」がそのグループ中心になる
+  function renderGroupSelect() {
+    const groups = [...new Set(boards.map(b => b.group).filter(Boolean))].sort((a, b) => a - b);
+    $("groupRow").classList.toggle("hidden", !groups.length);
+    if (myGroup && !groups.includes(myGroup)) myGroup = 0;
+    $("groupSel").innerHTML = '<option value="0">すべての組</option>'
+      + groups.map(g => `<option value="${g}">${gName(g)}（${boards.filter(b => b.group === g).length}か所）</option>`).join("");
+    $("groupSel").value = String(myGroup);
+    $("groupDot").style.background = myGroup ? gColor(myGroup) : "transparent";
+  }
+  $("groupSel").onchange = e => {
+    myGroup = parseInt(e.target.value, 10) || 0;
+    try { localStorage.setItem(GROUP_KEY, String(myGroup)); } catch (_) {}
+    $("groupDot").style.background = myGroup ? gColor(myGroup) : "transparent";
+    fitted = false;   // 選んだグループの範囲に地図を合わせ直す
+    renderAll();
+  };
+
   function renderProgress() {
-    const done = boards.filter(b => b.done).length;
+    const mine = boards.filter(inMyGroup);
+    const done = mine.filter(b => b.done).length;
+    $("progressLabel").textContent = myGroup ? `${gName(myGroup)}：` : "";
     $("doneCount").textContent = done;
-    $("totalCount").textContent = boards.length;
-    $("barFill").style.width = boards.length ? `${(done / boards.length) * 100}%` : "0";
+    $("totalCount").textContent = mine.length;
+    $("barFill").style.width = mine.length ? `${(done / mine.length) * 100}%` : "0";
   }
 
   // ------------------------------------------------------------ カメラ
@@ -161,10 +207,10 @@
 
   function renderNearest() {
     if (!pos || !boards.length) return;
-    const todo = sortedByDistance(pos).find(x => !x.b.done);
+    const todo = sortedByDistance(pos).find(x => !x.b.done && inMyGroup(x.b));
     $("nearest").innerHTML = todo
-      ? `いちばん近い未完了：<b>${esc(label(todo.b))}</b> ${esc(placeName(todo.b))}（${fmtDist(todo.d)}） <a href="${navUrl(todo.b)}" target="_blank" rel="noopener">道案内</a>`
-      : "🎉 すべての掲示板が完了しています";
+      ? `いちばん近い未完了${myGroup ? `（${gName(myGroup)}）` : ""}：<b>${esc(label(todo.b))}</b> ${esc(placeName(todo.b))}（${fmtDist(todo.d)}） <a href="${navUrl(todo.b)}" target="_blank" rel="noopener">道案内</a>`
+      : `🎉 ${myGroup ? gName(myGroup) + "の" : "すべての"}掲示板が完了しています`;
     if (currentTab === "list" && $("sortNear").checked) renderList();
   }
 
@@ -245,7 +291,8 @@
   function candidateButton(x, primary) {
     const b = x.b;
     const dist = x.d != null ? `（約${fmtDist(x.d)}）` : "";
-    const doneTag = b.done ? '<span class="tag done">済</span>' : "";
+    const doneTag = (b.group ? `<span class="tag" style="background:${gColor(b.group)};color:#fff">${gName(b.group)}</span>` : "")
+      + (b.done ? '<span class="tag done">済</span>' : "");
     return `<button class="btn ${primary ? "primary big" : "cand"}" data-board="${b.id}">
       <b>${esc(label(b))}</b> ${esc(placeName(b))} ${dist} ${doneTag}</button>`;
   }
@@ -335,13 +382,16 @@
   function renderList() {
     const flt = document.querySelector('input[name="flt"]:checked').value;
     let rows = boards.map(b => ({ b, d: pos ? distM(pos, b) : null }));
+    rows = rows.filter(x => inMyGroup(x.b));
     if (flt === "todo") rows = rows.filter(x => !x.b.done);
     if (flt === "done") rows = rows.filter(x => x.b.done);
     if ($("sortNear").checked && pos) rows.sort((x, y) => x.d - y.d);
     $("boardRows").innerHTML = rows.map(({ b, d }) => `
       <tr class="${b.done ? "done" : ""}" data-focus="${b.id}">
-        <td class="num">${esc(b.number)}</td>
-        <td>${esc(placeName(b) || b.name)}${d != null ? `<div class="sub">${fmtDist(d)}　<a href="${navUrl(b)}" target="_blank" rel="noopener">道案内</a></div>` : ""}</td>
+        <td class="num">${esc(b.number)}${b.group ? `<div><span class="gchip" style="background:${gColor(b.group)}">${gName(b.group)}</span></div>` : ""}</td>
+        <td>${esc(placeName(b) || b.name)}
+          ${subInfo(b) ? `<div class="sub">${esc(subInfo(b))}</div>` : ""}
+          ${d != null ? `<div class="sub">${fmtDist(d)}　<a href="${navUrl(b)}" target="_blank" rel="noopener">道案内</a></div>` : ""}</td>
         <td class="st">${b.done ? `✅ 済<div class="sub">${esc(b.done_by)} ${fmtTime(b.done_at)}</div>` : "未"}</td>
       </tr>`).join("") || '<tr><td colspan="3" class="empty">該当なし</td></tr>';
   }
@@ -378,27 +428,65 @@
       bases[baseName].addTo(map);
       L.control.layers(bases, null, { collapsed: false, position: "topright" }).addTo(map);
       map.on("baselayerchange", e => { try { localStorage.setItem(BASE_KEY, e.name); } catch (_) {} });
+      // 📍ボタン：現在地へ移動し、いちばん大きく拡大する
+      const LocateControl = L.Control.extend({
+        options: { position: "topleft" },
+        onAdd() {
+          const btn = L.DomUtil.create("button", "locate-btn");
+          btn.type = "button";
+          btn.title = "現在地へ移動";
+          btn.setAttribute("aria-label", "現在地へ移動");
+          btn.textContent = "📍";
+          L.DomEvent.disableClickPropagation(btn);
+          L.DomEvent.on(btn, "click", () => {
+            if (!pos) { toast("現在地を取得しています。少し待ってからもう一度押してください"); return; }
+            map.setView([pos.lat, pos.lon], map.getMaxZoom());
+          });
+          return btn;
+        },
+      });
+      new LocateControl().addTo(map);
       layer = L.layerGroup().addTo(map);
       map.setView([34.95, 137.17], 13);
     }
     layer.clearLayers();
-    boards.forEach(b => {
+    // 自分の組を手前に描くため、ほかの組を先に置く
+    const ordered = [...boards.filter(b => !inMyGroup(b)), ...boards.filter(inMyGroup)];
+    ordered.forEach(b => {
       const photos = b.photo_ids.map(id => `<a href="${API}/photos/${id}.jpg" target="_blank"><img src="${API}/photos/${id}.jpg" loading="lazy"></a>`).join("");
-      const m = L.circleMarker([b.lat, b.lon], {
-        radius: 9, weight: 2, color: "#fff", fillOpacity: 1, fillColor: b.done ? "#2e7d32" : "#d32f2f",
-      }).bindPopup(`<b>${esc(label(b))}</b> ${esc(placeName(b))}<br>
-        ${b.done ? `✅ ${esc(b.done_by)} ${fmtTime(b.done_at)}` : "未完了"}<br>
+      const color = gColor(b.group);
+      const mine = inMyGroup(b);
+      // 未完了＝組の色で塗りつぶし、完了＝白抜き（組の色の太い縁）。担当以外の組は小さく薄く
+      const style = b.done
+        ? { radius: mine ? 8 : 5, weight: mine ? 4 : 2, color, fillColor: "#fff", fillOpacity: 1 }
+        : { radius: mine ? 10 : 6, weight: 2, color: "#fff", fillColor: color, fillOpacity: 1 };
+      if (!mine) { style.opacity = 0.35; style.fillOpacity = 0.35; }
+      const fields = (b.fields || []).map(f => `<div class="pf"><span>${esc(f.key)}</span>${esc(f.value)}</div>`).join("");
+      const m = L.circleMarker([b.lat, b.lon], style).bindPopup(`
+        <b>${esc(label(b))}</b>${b.group ? ` <span class="gchip" style="background:${color}">${gName(b.group)}</span>` : ""}<br>
+        ${fields || esc(placeName(b))}
+        <div style="margin-top:4px">${b.done ? `✅ ${esc(b.done_by)} ${fmtTime(b.done_at)}` : "未完了"}</div>
         <a href="${navUrl(b)}" target="_blank" rel="noopener">道案内（Googleマップ）</a>
         <div class="popup-photos">${photos}</div>`);
       m.bindTooltip(esc(b.number), { permanent: false, direction: "top" });
       m.addTo(layer);
       markers[b.id] = m;
     });
-    if (!fitted && boards.length) {
-      map.fitBounds(L.latLngBounds(boards.map(b => [b.lat, b.lon])), { padding: [20, 20] });
+    const target = boards.filter(inMyGroup);
+    if (!fitted && target.length) {
+      map.fitBounds(L.latLngBounds(target.map(b => [b.lat, b.lon])), { padding: [24, 24], maxZoom: 17 });
       fitted = true;
     }
+    renderLegend();
     updateMe();
+  }
+
+  function renderLegend() {
+    const groups = [...new Set(boards.map(b => b.group).filter(Boolean))].sort((a, b) => a - b);
+    const chips = groups.map(g => `<span class="lg${myGroup && g !== myGroup ? " dim" : ""}"><span class="dot" style="background:${gColor(g)}"></span>${gName(g)}</span>`).join("");
+    const base = groups.length ? "" : '<span class="lg"><span class="dot" style="background:#9e9e9e"></span>掲示板</span>';
+    $("legend").innerHTML = `${chips}${base}
+      <div class="lg-line">●塗りつぶし＝未完了　○白抜き＝完了　<span class="dot me"></span>現在地</div>`;
   }
   function updateMe() {
     if (!map || !pos) return;

@@ -7,13 +7,18 @@
 <meta name="referrer" content="no-referrer">
 <title>ポスター貼り報告</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="/static/css/poster.css?v=3">
+<link rel="stylesheet" href="/static/css/poster.css?v=5">
 </head>
 <body class="report">
 
 <header class="topbar">
   <div class="title" id="electionName">読み込み中…</div>
-  <div class="progress"><span id="doneCount">-</span> / <span id="totalCount">-</span> か所 完了</div>
+  <div class="group-row hidden" id="groupRow">
+    <label for="groupSel">担当</label>
+    <span class="gdot" id="groupDot"></span>
+    <select id="groupSel"></select>
+  </div>
+  <div class="progress"><span id="progressLabel"></span><span id="doneCount">-</span> / <span id="totalCount">-</span> か所 完了</div>
   <div class="bar"><div class="bar-fill" id="barFill"></div></div>
   <nav class="tabs">
     <button class="tab active" data-tab="camera">📷 撮影</button>
@@ -49,7 +54,7 @@
       <label class="sort"><input type="checkbox" id="sortNear"> 近い順</label>
     </div>
     <table class="boards">
-      <thead><tr><th>番号</th><th>場所</th><th>状態</th></tr></thead>
+      <thead><tr><th>番号</th><th>場所・ヒント</th><th>状態</th></tr></thead>
       <tbody id="boardRows"></tbody>
     </table>
   </section>
@@ -57,7 +62,7 @@
   <!-- 地図 -->
   <section id="tab-map" class="pane">
     <div id="map"></div>
-    <div class="legend"><span class="dot todo"></span>未完了　<span class="dot done"></span>完了　<span class="dot me"></span>現在地</div>
+    <div class="legend" id="legend"></div>
   </section>
 </main>
 
@@ -88,6 +93,6 @@
 <script>var GSI = {};</script>
 <script src="https://maps.gsi.go.jp/js/muni.js"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="/static/js/poster.js?v=4"></script>
+<script src="/static/js/poster.js?v=6"></script>
 </body>
 </html>

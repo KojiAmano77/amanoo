@@ -7,6 +7,10 @@
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmtTime = iso => (iso ? new Date(iso).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
   const FAR_M = 100;
+  // 報告ページ（poster.js）と同じ色の並び
+  const GROUP_COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#42d4f4", "#f032e6", "#9a6324",
+    "#808000", "#000075", "#469990", "#800000", "#bfef45", "#dcbeff", "#ffe119", "#fabed4", "#aaffc3", "#ffd8b1", "#a9a9a9", "#000000"];
+  const gColor = g => GROUP_COLORS[(g - 1) % GROUP_COLORS.length];
 
   let canManage = false, canDelete = false;
   let elections = [];
@@ -62,6 +66,11 @@
       return `<div class="card" data-id="${e.id}">
         <h2>${esc(e.name)} <span class="badge ${e.is_active ? "on" : ""}">${e.is_active ? "受付中" : "受付終了"}</span></h2>
         <div class="meta">掲示板 ${e.board_count} か所 ／ 完了 <b>${e.done_count}</b>（${pct}%）</div>
+        ${e.groups.length ? `<div class="group-progress">${e.groups.map(g => `
+          <span class="gp"><span class="gchip" style="background:${gColor(g.group)}">${g.group}組</span> ${g.done}/${g.total}</span>`).join("")}
+          ${e.groups.reduce((s, g) => s + g.total, 0) < e.board_count
+            ? `<span class="gp far">組なし ${e.board_count - e.groups.reduce((s, g) => s + g.total, 0)}か所（もう一度グループ分けしてください）</span>` : ""}
+        </div>` : ""}
         ${e.unassigned_count ? `<button class="unassigned-alert" data-act="unassigned">
           ⚠ 未仕分けの写真 <b>${e.unassigned_count}</b> 枚（掲示板が選ばれていません）→ 仕分ける</button>` : ""}
         <div class="url-row">
@@ -70,7 +79,8 @@
           <a class="sbtn" href="/poster/${encodeURIComponent(e.token)}" target="_blank">開く</a>
         </div>
         <div class="actions">
-          ${canManage ? `<button class="sbtn primary" data-act="import">KML/KMZを取り込む</button>` : ""}
+          ${canManage ? `<button class="sbtn primary" data-act="import">KML/KMZを取り込む</button>
+            <button class="sbtn primary" data-act="group">グループ分け</button>` : ""}
           <button class="sbtn" data-act="photos">${openPhotos.has(e.id) ? "写真を閉じる" : "写真を見る"}</button>
           ${canManage ? `
             <button class="sbtn" data-act="toggle">${e.is_active ? "受付を終了" : "受付を再開"}</button>
@@ -153,6 +163,17 @@
         importTarget = e.id;
         $("kmlFile").value = "";
         $("kmlFile").click();
+      } else if (act === "group") {
+        if (!e.board_count) { toast("先にKML/KMZを取り込んでください"); return; }
+        const current = e.groups.length || 10;
+        const ans = prompt("いくつのグループに分けますか？（距離の近い掲示板どうしでまとめ、各組の数がほぼ同じになるようにします。0 で解除）", String(current));
+        if (ans === null) return;
+        const count = parseInt(ans, 10);
+        if (!(count >= 0 && count <= 20)) { toast("0〜20の数を入れてください"); return; }
+        if (e.groups.length && !confirm("今のグループ分けは上書きされます。報告用ページで担当の組を選んでいる人は、組の中身が変わります。よろしいですか？")) return;
+        await api(`/api/poster/elections/${e.id}/groups`, { method: "POST", json: { count } });
+        toast(count ? `${count}グループに分けました` : "グループ分けを解除しました");
+        load();
       } else if (act === "photos") {
         if (openPhotos.has(e.id)) openPhotos.delete(e.id); else openPhotos.add(e.id);
         onlyUnassigned.delete(e.id);

@@ -6,6 +6,7 @@
 import io
 import math
 import os
+import random
 import re
 import secrets
 import unicodedata
@@ -98,6 +99,8 @@ def _board_status(db: Session, election: PosterElection) -> List[dict]:
             "number": b.number,
             "name": b.name,
             "description": b.description,
+            "fields": board_fields(b.description),
+            "group": b.group_no,
             "lat": b.latitude,
             "lon": b.longitude,
             "done": bool(first),
@@ -130,8 +133,34 @@ def _strip_html(text: Optional[str]) -> Optional[str]:
         return None
     text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
     text = re.sub(r"<[^>]+>", "", text)
-    text = text.strip()
+    text = text.replace("﻿", "").strip()   # マイマップの書き出しは先頭にBOMが付くことがある
     return text[:2000] or None
+
+
+_FIELD_RE = re.compile(r"^\s*([^:：\n]{1,20})\s*[:：]\s*(.*)$")
+
+
+def board_fields(description: Optional[str]) -> List[dict]:
+    """マイマップの表の列（「投票区: 第22投票区」「ヒント: …」の行）を項目ごとに分ける"""
+    fields = []
+    for line in (description or "").replace("﻿", "").splitlines():
+        m = _FIELD_RE.match(line)
+        if m and m.group(2).strip():
+            fields.append({"key": m.group(1).strip(), "value": m.group(2).strip().rstrip(",、")})
+    return fields
+
+
+def _extended_data_lines(pm) -> List[str]:
+    """<ExtendedData> に入っている列を「名前: 値」の行にする（説明欄に入っていない書き出し方への対応）"""
+    lines = []
+    for data in pm.findall(".//{*}ExtendedData/{*}Data"):
+        value = (data.findtext("{*}value") or "").strip()
+        if value:
+            lines.append(f'{data.get("name") or data.findtext("{*}displayName") or ""}: {value}')
+    for sd in pm.findall(".//{*}ExtendedData//{*}SimpleData"):
+        if (sd.text or "").strip():
+            lines.append(f'{sd.get("name")}: {sd.text.strip()}')
+    return lines
 
 
 def _read_kml_bytes(data: bytes, filename: str) -> bytes:
@@ -172,10 +201,14 @@ def parse_kml_boards(data: bytes, filename: str = "") -> List[dict]:
         except ValueError:
             continue
         name = (pm.findtext("{*}name") or "").strip() or f"{lat:.5f},{lon:.5f}"
+        description = _strip_html(pm.findtext("{*}description")) or ""
+        have = {f["key"] for f in board_fields(description)}
+        extra = [l for l in _extended_data_lines(pm) if l.split(":", 1)[0].strip() not in have]
+        description = "\n".join([description] + extra if description else extra)
         boards.append({
             "name": name[:255],
             "number": (_board_number(name) or name)[:50],
-            "description": _strip_html(pm.findtext("{*}description")),
+            "description": description[:2000] or None,
             "lat": lat,
             "lon": lon,
         })
@@ -191,6 +224,75 @@ def parse_kml_boards(data: bytes, filename: str = "") -> List[dict]:
             b["number"] = f'{b["number"]}({n})'[:50]
     boards.sort(key=lambda b: _natural_key(b["number"]))
     return boards
+
+
+# ---------------------------------------------------------------- グループ分け
+
+MAX_GROUPS = 20
+GROUP_SLACK = 1.2   # 1グループの上限＝平均の1.2倍。距離のまとまりを優先しつつ、件数が偏りすぎないようにする
+
+
+def group_points(points: List[tuple], k: int, tries: int = 12) -> List[int]:
+    """距離の近い地点どうしを k 個のグループにまとめる（件数の上限つき k-means）。
+    points は (緯度, 経度)。戻り値は各地点のグループ番号（0〜k-1）"""
+    n = len(points)
+    if n == 0:
+        return []
+    k = max(1, min(k, n))
+    lat0 = math.radians(sum(p[0] for p in points) / n)
+    xy = [(p[1] * 111.32 * math.cos(lat0), p[0] * 110.57) for p in points]   # km単位の平面に直す
+    cap = max(1, math.ceil(n / k * GROUP_SLACK))
+
+    def d2(a, b):
+        return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2
+
+    def assign(centers):
+        # 近い組み合わせから順に、上限に達していないグループへ割り当てる
+        pairs = sorted((d2(xy[i], centers[c]), i, c) for i in range(n) for c in range(k))
+        label = [-1] * n
+        size = [0] * k
+        left = n
+        for _, i, c in pairs:
+            if label[i] < 0 and size[c] < cap:
+                label[i] = c
+                size[c] += 1
+                left -= 1
+                if left == 0:
+                    break
+        return label
+
+    best_label, best_cost = None, None
+    for t in range(tries):
+        rnd = random.Random(t)   # 毎回同じ結果になるよう乱数を固定する
+        centers = [xy[rnd.randrange(n)]]
+        while len(centers) < k:   # k-means++：既存の中心から遠い地点ほど選ばれやすくする
+            w = [min(d2(p, c) for c in centers) for p in xy]
+            total = sum(w)
+            if total == 0:
+                centers.append(xy[rnd.randrange(n)])
+                continue
+            r, acc = rnd.random() * total, 0.0
+            for i, wi in enumerate(w):
+                acc += wi
+                if acc >= r:
+                    centers.append(xy[i])
+                    break
+        label = assign(centers)
+        for _ in range(30):
+            new_centers = []
+            for c in range(k):
+                members = [xy[i] for i in range(n) if label[i] == c]
+                new_centers.append((sum(m[0] for m in members) / len(members), sum(m[1] for m in members) / len(members))
+                                   if members else centers[c])
+            centers = new_centers
+            new_label = assign(centers)
+            if new_label == label:
+                break
+            label = new_label
+        cost = sum(d2(xy[i], centers[label[i]]) for i in range(n))
+        if best_cost is None or cost < best_cost:
+            best_label, best_cost = label, cost
+    return best_label
 
 
 # ---------------------------------------------------------------- 画面
@@ -233,6 +335,16 @@ def _election_summary(db: Session, e: PosterElection) -> dict:
         .filter(PosterPhoto.election_id == e.id, PosterPhoto.board_id.is_(None))
         .count()
     )
+    # グループごとの進捗
+    done_ids = {r[0] for r in db.query(PosterPhoto.board_id)
+                .filter(PosterPhoto.election_id == e.id, PosterPhoto.board_id.isnot(None)).distinct()}
+    groups: Dict[int, dict] = {}
+    for board_id, group_no in db.query(PosterBoard.id, PosterBoard.group_no).filter(PosterBoard.election_id == e.id):
+        if group_no is None:
+            continue
+        g = groups.setdefault(group_no, {"group": group_no, "total": 0, "done": 0})
+        g["total"] += 1
+        g["done"] += board_id in done_ids
     return {
         "id": e.id,
         "name": e.name,
@@ -242,6 +354,7 @@ def _election_summary(db: Session, e: PosterElection) -> dict:
         "board_count": total,
         "done_count": done,
         "unassigned_count": unassigned,
+        "groups": [groups[k] for k in sorted(groups)],
     }
 
 
@@ -342,6 +455,38 @@ async def import_boards(election_id: int, file: UploadFile = File(...),
     db.commit()
     return {"added": added, "updated": updated, "removed": removed, "kept": kept,
             "election": _election_summary(db, election)}
+
+
+class GroupRequest(BaseModel):
+    count: int
+
+
+@router.post("/api/poster/elections/{election_id}/groups")
+async def make_groups(election_id: int, body: GroupRequest,
+                      current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """掲示板を距離の近いものどうしで count 個のグループに分ける（今のグループ分けは上書き）。
+    count が 0 ならグループ分けを解除する"""
+    _require_manager(current_user)
+    election = _get_election(db, election_id)
+    if not 0 <= body.count <= MAX_GROUPS:
+        raise HTTPException(status_code=400, detail=f"グループ数は1〜{MAX_GROUPS}で指定してください")
+    boards = db.query(PosterBoard).filter(PosterBoard.election_id == election.id).order_by(PosterBoard.sort_key).all()
+    if body.count == 0:
+        for b in boards:
+            b.group_no = None
+    else:
+        if not boards:
+            raise HTTPException(status_code=400, detail="先に掲示板（KML/KMZ）を取り込んでください")
+        labels = group_points([(b.latitude, b.longitude) for b in boards], body.count)
+        # グループ番号は、含まれる掲示板の番号が若い順に 1, 2, 3… と振る
+        first_index: Dict[int, int] = {}
+        for i, label in enumerate(labels):
+            first_index.setdefault(label, i)
+        renumber = {label: n + 1 for n, label in enumerate(sorted(first_index, key=first_index.get))}
+        for b, label in zip(boards, labels):
+            b.group_no = renumber[label]
+    db.commit()
+    return _election_summary(db, election)
 
 
 @router.get("/api/poster/elections/{election_id}/photos")

@@ -19,6 +19,10 @@ a { color: #1565c0; }
 .topbar .title { font-weight: bold; font-size: 1.05rem; }
 .topbar .progress { font-size: .95rem; margin: 2px 0 4px; }
 .topbar .progress span { font-weight: bold; font-size: 1.2rem; }
+.group-row { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; font-size: .95rem; }
+.group-row select { font-size: 1rem; padding: 4px 6px; border-radius: 6px; border: 0; }
+.gdot { width: 16px; height: 16px; border-radius: 50%; border: 2px solid #fff; display: inline-block; }
+.gchip { display: inline-block; color: #fff; font-size: .75rem; font-weight: bold; padding: 1px 6px; border-radius: 8px; text-shadow: 0 0 2px rgba(0,0,0,.6); }
 .bar { height: 6px; background: rgba(255,255,255,.3); border-radius: 3px; overflow: hidden; }
 .bar-fill { height: 100%; width: 0; background: #ffeb3b; transition: width .4s; }
 .tabs { display: flex; margin-top: 6px; }
@@ -79,8 +83,20 @@ table.boards .empty { text-align: center; color: #888; }
 #map { height: calc(100vh - 150px); min-height: 360px; }
 .legend { padding: 8px 12px; font-size: .9rem; background: #fff; }
 .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: middle; }
-.dot.todo { background: #d32f2f; } .dot.done { background: #2e7d32; } .dot.me { background: #1565c0; }
-#map .leaflet-control-layers { font-size: 1rem; line-height: 1.9; }
+.dot.me { background: #1565c0; }
+.legend .lg { display: inline-flex; align-items: center; gap: 3px; margin: 0 10px 4px 0; white-space: nowrap; }
+.legend .lg.dim { opacity: .4; }
+.legend .lg-line { margin-top: 2px; color: #555; font-size: .85rem; }
+.pf { font-size: .85rem; line-height: 1.5; }
+.pf span { color: #777; margin-right: 4px; }
+.pf span::after { content: "："; }
+#map .locate-btn {
+  width: 48px; height: 48px; font-size: 26px; line-height: 1;
+  background: #fff; border: 2px solid rgba(0,0,0,.25); border-radius: 8px;
+  box-shadow: 0 1px 4px rgba(0,0,0,.25); cursor: pointer; padding: 0;
+}
+#map .locate-btn:active { background: #e3f2fd; }
+#map .leaflet-control-layers {font-size: 1rem; line-height: 1.9; }
 #map .leaflet-control-layers input { width: 18px; height: 18px; vertical-align: middle; }
 .popup-photos img { width: 120px; margin-top: 6px; border-radius: 4px; display: block; }
 
@@ -140,6 +156,9 @@ table.boards .empty { text-align: center; color: #888; }
 .badge.on { background: #2e7d32; color: #fff; }
 .new-row { display: flex; gap: 8px; }
 .new-row input { flex: 1; font-size: 1rem; padding: 8px; border: 1px solid #ccc; border-radius: 6px; }
+.group-progress { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; font-size: .9rem; }
+.group-progress .gp { white-space: nowrap; }
+.group-progress .far { color: #b71c1c; }
 .unassigned-alert {
   display: block; width: 100%; margin-top: 10px; padding: 10px 12px; text-align: left;
   background: #fff4e5; color: #8a4b00; border: 2px solid #ffa726; border-radius: 8px;

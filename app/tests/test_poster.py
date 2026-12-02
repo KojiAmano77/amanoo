@@ -66,11 +66,53 @@ class KmlParseTests(unittest.TestCase):
         </Document></kml>"""
         self.assertEqual(sorted(b["number"] for b in poster.parse_kml_boards(kml)), ["Station", "Station(2)"])
 
+    def test_mymap_columns_are_split_into_fields(self):
+        # マイマップの書き出し：説明欄に「列名: 値<br>」が並び、先頭にBOMが付く
+        kml = """<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>O155</name>
+        <description><![CDATA[﻿投票区: 第22投票区<br>住所: 岡崎市竜美台1丁目1番地<br>ヒント: 正門南植込み<br>回る組: D]]></description>
+        <Point><coordinates>137.175,34.938,0</coordinates></Point></Placemark></Document></kml>""".encode("utf-8")
+        b = poster.parse_kml_boards(kml)[0]
+        self.assertEqual(b["number"], "O155")
+        fields = {f["key"]: f["value"] for f in poster.board_fields(b["description"])}
+        self.assertEqual(fields, {"投票区": "第22投票区", "住所": "岡崎市竜美台1丁目1番地", "ヒント": "正門南植込み", "回る組": "D"})
+
+    def test_extended_data_is_added_to_fields(self):
+        kml = """<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>1</name>
+        <description>投票区: 第1投票区</description>
+        <ExtendedData><Data name="投票区"><value>第1投票区</value></Data><Data name="ヒント"><value>公園の角</value></Data></ExtendedData>
+        <Point><coordinates>137.1,34.9</coordinates></Point></Placemark></Document></kml>""".encode("utf-8")
+        b = poster.parse_kml_boards(kml)[0]
+        self.assertEqual([(f["key"], f["value"]) for f in poster.board_fields(b["description"])],
+                         [("投票区", "第1投票区"), ("ヒント", "公園の角")])   # 重複は足さない
+
     def test_rejects_entities_and_empty(self):
         with self.assertRaises(HTTPException):
             poster.parse_kml_boards(b'<!DOCTYPE x [<!ENTITY a "b">]><kml/>')
         with self.assertRaises(HTTPException):
             poster.parse_kml_boards(b"<kml><Document/></kml>")
+
+
+class GroupingTests(unittest.TestCase):
+    def test_nearby_points_share_a_group_and_sizes_are_balanced(self):
+        # 3つの町（それぞれ10か所、互いに数km離れている）を3グループに分ける
+        towns = [(34.90, 137.10), (34.95, 137.20), (35.00, 137.10)]
+        points = [(lat + (i % 5) * 0.001, lon + (i // 5) * 0.001) for lat, lon in towns for i in range(10)]
+        labels = poster.group_points(points, 3)
+        for t in range(3):
+            self.assertEqual(len(set(labels[t * 10:(t + 1) * 10])), 1, "同じ町の掲示板は同じ組")
+        self.assertEqual(len(set(labels)), 3)
+
+    def test_group_size_cap(self):
+        # 1か所に偏った配置でも、1組の数は平均の1.2倍（切り上げ）まで
+        points = [(34.9 + i * 0.0001, 137.1) for i in range(40)] + [(35.2, 137.5 + i * 0.001) for i in range(10)]
+        labels = poster.group_points(points, 10)
+        sizes = [labels.count(g) for g in set(labels)]
+        self.assertEqual(sum(sizes), 50)
+        self.assertLessEqual(max(sizes), 6)
+
+    def test_fewer_points_than_groups(self):
+        self.assertEqual(sorted(poster.group_points([(34.9, 137.1), (34.95, 137.2)], 10)), [0, 1])
+        self.assertEqual(poster.group_points([], 10), [])
 
 
 class PosterFlowTests(unittest.TestCase):
@@ -149,6 +191,23 @@ class PosterFlowTests(unittest.TestCase):
         self.assertEqual(set(numbers), {"2-1", "10"})
         self.assertEqual(numbers["2-1"]["name"], "2-1 moved")
         self.assertTrue(numbers["10"]["done"])
+
+    def test_make_groups_and_progress(self):
+        with self.assertRaises(HTTPException):
+            run(poster.make_groups(self.election["id"], poster.GroupRequest(count=2), MEMBER, self.db))
+        summary = run(poster.make_groups(self.election["id"], poster.GroupRequest(count=2), MANAGER, self.db))
+        self.assertEqual(sum(g["total"] for g in summary["groups"]), 3)
+        boards = self.boards()
+        self.assertEqual(boards[0]["group"], 1)   # 番号の若い掲示板を含む組が1組
+        self.assertTrue(all(b["group"] in (1, 2) for b in boards))
+        self.send(boards[0]["id"])
+        summary = run(poster.list_elections(MEMBER, self.db))["elections"][0]
+        self.assertEqual(summary["groups"][0]["done"], 1)
+        # 0 で解除
+        summary = run(poster.make_groups(self.election["id"], poster.GroupRequest(count=0), MANAGER, self.db))
+        self.assertEqual(summary["groups"], [])
+        with self.assertRaises(HTTPException):
+            run(poster.make_groups(self.election["id"], poster.GroupRequest(count=21), MANAGER, self.db))
 
     def test_reassign_and_delete_photo(self):
         boards = self.boards()

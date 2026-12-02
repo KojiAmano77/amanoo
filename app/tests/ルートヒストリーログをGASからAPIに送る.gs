@@ -27,6 +27,7 @@ const MAP_GUIDE_ACTIVITIES = ['ポスティング', '街宣車活動'];
 const GUIDE_ROOM_IDS = [roomId2]; // 12支部チャットのみ（支部外の方もいるチャットには案内を出さない）
 const GUIDE_FOOTER_FORM_ONLY = `[info]
 📝フォーム https://forms.gle/Uwn6scBvFYA7qfZZ7
+🗺地図 https://sanseitoaichi12.f5.si/
 [/info]`;
 const GUIDE_FOOTER_WITH_MAP = `[info]
 📝フォーム https://forms.gle/Uwn6scBvFYA7qfZZ7

@@ -137,6 +137,7 @@ class PosterBoard(Base):
     latitude = Column(Float, nullable=False)
     longitude = Column(Float, nullable=False)
     sort_key = Column(Integer, default=0, nullable=False)
+    group_no = Column(Integer, nullable=True)         # 手分けするグループ（1〜）。距離の近い掲示板どうしでまとめる
 
     election = relationship("PosterElection", back_populates="boards")
     photos = relationship("PosterPhoto", back_populates="board")
@@ -224,6 +225,11 @@ def create_tables():
                                     ), {"d": dist, "id": row[0]})
                             except Exception:
                                 pass
+            if "poster_boards" in inspector.get_table_names():
+                board_columns = {column["name"] for column in inspector.get_columns("poster_boards")}
+                if "group_no" not in board_columns:
+                    with engine.begin() as conn:
+                        conn.execute(text("ALTER TABLE poster_boards ADD COLUMN group_no INT NULL"))
             print("Database tables created successfully!")
             return
         except Exception as e:
