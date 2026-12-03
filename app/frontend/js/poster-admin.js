@@ -80,7 +80,8 @@
         </div>
         <div class="actions">
           ${canManage ? `<button class="sbtn primary" data-act="import">KML/KMZを取り込む</button>
-            <button class="sbtn primary" data-act="group">グループ分け</button>` : ""}
+            <button class="sbtn primary" data-act="group">グループ分け</button>
+            ${e.groups.length ? `<button class="sbtn primary" data-act="groupedit">組を地図で調整</button>` : ""}` : ""}
           <button class="sbtn" data-act="photos">${openPhotos.has(e.id) ? "写真を閉じる" : "写真を見る"}</button>
           ${canManage ? `
             <button class="sbtn" data-act="toggle">${e.is_active ? "受付を終了" : "受付を再開"}</button>
@@ -137,6 +138,114 @@
     });
   }
 
+  // ------------------------------------------------------------ 組を地図で調整
+  let geMap = null, geLayer = null, geElection = null, geBoards = [], geFocus = 0;
+  const geMarkers = {};
+  const fieldOf = (b, key) => ((b.fields || []).find(f => f.key === key) || {}).value || "";
+
+  async function openGroupEditor(e) {
+    geElection = e.id;
+    geFocus = 0;
+    $("geTitle").textContent = `組を地図で調整：${e.name}`;
+    $("groupEditor").classList.remove("hidden");
+    const data = await fetch(`/api/poster/t/${encodeURIComponent(e.token)}`, { cache: "no-store" }).then(r => r.json());
+    geBoards = data.boards;
+    if (!geMap) {
+      geMap = L.map("geMap", { maxZoom: 19 });
+      const gsi = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">国土地理院</a>';
+      const bases = {
+        "地理院地図": L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png", { maxZoom: 19, maxNativeZoom: 18, attribution: gsi }),
+        "航空写真": L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg", { maxZoom: 19, maxNativeZoom: 18, attribution: gsi }),
+      };
+      bases["地理院地図"].addTo(geMap);
+      L.control.layers(bases, null, { collapsed: false }).addTo(geMap);
+      geLayer = L.layerGroup().addTo(geMap);
+      geMap.on("popupopen", ev => {
+        ev.popup.getElement().querySelectorAll("[data-setgroup]").forEach(btn => {
+          btn.onclick = () => setGroup(Number(btn.dataset.board), btn.dataset.setgroup ? Number(btn.dataset.setgroup) : null);
+        });
+      });
+    }
+    drawGroupEditor(true);
+    $("groupEditor").scrollIntoView({ behavior: "smooth", block: "start" });
+    setTimeout(() => geMap.invalidateSize(), 100);
+  }
+
+  function groupCount() {
+    return Math.max(0, ...geBoards.map(b => b.group || 0));
+  }
+
+  function markerStyle(b) {
+    const dim = geFocus && b.group !== geFocus;
+    return {
+      radius: dim ? 5 : 9, weight: 2, color: "#fff",
+      fillColor: b.group ? gColor(b.group) : "#9e9e9e",
+      fillOpacity: dim ? 0.3 : 1, opacity: dim ? 0.3 : 1,
+    };
+  }
+
+  function popupHtml(b) {
+    const n = groupCount();
+    const buttons = Array.from({ length: n }, (_, i) => i + 1).map(g => `
+      <button class="ge-btn${b.group === g ? " current" : ""}" style="background:${gColor(g)}" data-board="${b.id}" data-setgroup="${g}">${g}</button>`).join("");
+    return `<b>No.${esc(b.number)}</b> ${esc(fieldOf(b, "ヒント") || b.name)}
+      <div class="meta">${esc(fieldOf(b, "住所"))}</div>
+      <div style="margin:6px 0 4px">今：<b>${b.group ? `${b.group}組` : "組なし"}</b>　→ 変える組を選ぶ</div>
+      <div class="ge-btns">${buttons}
+        <button class="ge-btn none${b.group ? "" : " current"}" data-board="${b.id}" data-setgroup="">組なし</button></div>`;
+  }
+
+  function drawGroupEditor(fit) {
+    geLayer.clearLayers();
+    const ordered = [...geBoards.filter(b => geFocus && b.group !== geFocus), ...geBoards.filter(b => !geFocus || b.group === geFocus)];
+    ordered.forEach(b => {
+      const m = L.circleMarker([b.lat, b.lon], markerStyle(b))
+        .bindPopup(() => popupHtml(b))
+        .bindTooltip(esc(b.number), { direction: "top" })
+        .addTo(geLayer);
+      geMarkers[b.id] = m;
+    });
+    if (fit && geBoards.length) geMap.fitBounds(L.latLngBounds(geBoards.map(b => [b.lat, b.lon])), { padding: [20, 20] });
+    drawGeLegend();
+  }
+
+  // 凡例の組を押すと、その組だけを目立たせる（離れた場所に混ざった掲示板を見つけやすくする）
+  function drawGeLegend() {
+    const n = groupCount();
+    const chips = Array.from({ length: n }, (_, i) => i + 1).map(g => {
+      const count = geBoards.filter(b => b.group === g).length;
+      return `<button class="ge-chip${geFocus && geFocus !== g ? " dim" : ""}${geFocus === g ? " on" : ""}" data-focus="${g}">
+        <span class="gchip" style="background:${gColor(g)}">${g}組</span> ${count}</button>`;
+    }).join("");
+    const none = geBoards.filter(b => !b.group).length;
+    $("geLegend").innerHTML = `${chips}${none ? `<span class="far">組なし ${none}</span>` : ""}
+      <span class="meta">（組を押すとその組だけ目立たせます。もう一度押すと元に戻ります）</span>`;
+  }
+  $("geLegend").addEventListener("click", ev => {
+    const chip = ev.target.closest("[data-focus]");
+    if (!chip) return;
+    const g = Number(chip.dataset.focus);
+    geFocus = geFocus === g ? 0 : g;
+    drawGroupEditor(false);
+  });
+
+  async function setGroup(boardId, group) {
+    try {
+      await api(`/api/poster/boards/${boardId}/group`, { method: "PUT", json: { group } });
+      const b = geBoards.find(x => x.id === boardId);
+      b.group = group;
+      geMap.closePopup();
+      drawGroupEditor(false);
+      toast(`No.${b.number} を ${group ? `${group}組` : "組なし"} にしました`);
+      load();   // 選挙の欄の組ごとの進捗を更新
+    } catch (err) { toast(err.message); }
+  }
+
+  $("geClose").onclick = () => {
+    $("groupEditor").classList.add("hidden");
+    geElection = null;
+  };
+
   $("createBtn").onclick = async () => {
     const name = $("newName").value.trim();
     if (!name) { $("newName").focus(); return; }
@@ -170,10 +279,13 @@
         if (ans === null) return;
         const count = parseInt(ans, 10);
         if (!(count >= 0 && count <= 20)) { toast("0〜20の数を入れてください"); return; }
-        if (e.groups.length && !confirm("今のグループ分けは上書きされます。報告用ページで担当の組を選んでいる人は、組の中身が変わります。よろしいですか？")) return;
+        if (e.groups.length && !confirm("今のグループ分けは上書きされます（地図で手直しした分も元に戻ります）。報告用ページで担当の組を選んでいる人は、組の中身が変わります。よろしいですか？")) return;
         await api(`/api/poster/elections/${e.id}/groups`, { method: "POST", json: { count } });
         toast(count ? `${count}グループに分けました` : "グループ分けを解除しました");
-        load();
+        await load();
+        if (geElection === e.id) openGroupEditor(elections.find(x => x.id === e.id));
+      } else if (act === "groupedit") {
+        openGroupEditor(e);
       } else if (act === "photos") {
         if (openPhotos.has(e.id)) openPhotos.delete(e.id); else openPhotos.add(e.id);
         onlyUnassigned.delete(e.id);

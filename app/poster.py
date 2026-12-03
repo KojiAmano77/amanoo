@@ -489,6 +489,25 @@ async def make_groups(election_id: int, body: GroupRequest,
     return _election_summary(db, election)
 
 
+class BoardGroupUpdate(BaseModel):
+    group: Optional[int] = None   # 空なら「組なし」
+
+
+@router.put("/api/poster/boards/{board_id}/group")
+async def set_board_group(board_id: int, body: BoardGroupUpdate,
+                          current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """自動のグループ分けの結果を、掲示板1か所ずつ手で直す"""
+    _require_manager(current_user)
+    board = db.query(PosterBoard).filter(PosterBoard.id == board_id).first()
+    if not board:
+        raise HTTPException(status_code=404, detail="掲示板が見つかりません")
+    if body.group is not None and not 1 <= body.group <= MAX_GROUPS:
+        raise HTTPException(status_code=400, detail=f"組は1〜{MAX_GROUPS}で指定してください")
+    board.group_no = body.group
+    db.commit()
+    return {"id": board.id, "group": board.group_no}
+
+
 @router.get("/api/poster/elections/{election_id}/photos")
 async def list_photos(election_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     election = _get_election(db, election_id)

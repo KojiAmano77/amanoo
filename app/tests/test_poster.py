@@ -203,6 +203,13 @@ class PosterFlowTests(unittest.TestCase):
         self.send(boards[0]["id"])
         summary = run(poster.list_elections(MEMBER, self.db))["elections"][0]
         self.assertEqual(summary["groups"][0]["done"], 1)
+        # 手で組を付け替える
+        run(poster.set_board_group(boards[2]["id"], poster.BoardGroupUpdate(group=1), MANAGER, self.db))
+        self.assertEqual(self.boards()[2]["group"], 1)
+        with self.assertRaises(HTTPException):
+            run(poster.set_board_group(boards[2]["id"], poster.BoardGroupUpdate(group=2), MEMBER, self.db))
+        with self.assertRaises(HTTPException):
+            run(poster.set_board_group(boards[2]["id"], poster.BoardGroupUpdate(group=99), MANAGER, self.db))
         # 0 で解除
         summary = run(poster.make_groups(self.election["id"], poster.GroupRequest(count=0), MANAGER, self.db))
         self.assertEqual(summary["groups"], [])

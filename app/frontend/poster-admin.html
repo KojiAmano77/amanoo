@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>選挙ポスター貼り 管理</title>
-<link rel="stylesheet" href="/static/css/poster.css?v=5">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="/static/css/poster.css?v=6">
 </head>
 <body>
 <div class="admin">
@@ -28,10 +29,20 @@
   </div>
 
   <div id="elections"></div>
+
+  <!-- 組を地図で調整する画面（選挙の一覧とは別に置き、一覧を描き直しても地図の位置が戻らないようにする） -->
+  <div class="card hidden" id="groupEditor">
+    <h2><span id="geTitle"></span> <button class="sbtn" id="geClose" style="margin-left:auto">閉じる</button></h2>
+    <p class="help">掲示板の丸を押し、出てきた色のボタンで組を選ぶと、その場で付け替わります。
+      「グループ分け」をもう一度実行すると、ここでの調整は上書きされるので注意してください。</p>
+    <div class="ge-legend" id="geLegend"></div>
+    <div id="geMap"></div>
+  </div>
 </div>
 
 <input type="file" id="kmlFile" accept=".kml,.kmz,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz" hidden>
 <div class="toast hidden" id="toast"></div>
-<script src="/static/js/poster-admin.js?v=3"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/static/js/poster-admin.js?v=4"></script>
 </body>
 </html>
