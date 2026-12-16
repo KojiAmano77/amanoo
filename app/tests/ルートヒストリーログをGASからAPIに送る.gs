@@ -243,9 +243,22 @@ ${report}
     }
 
     case "ポスター貼り": {
-      const mode = a["新規/貼替え/撤去"] || "";
+      // 新規・貼替え・撤去は1回の活動で併せて行うことがあるので、それぞれの枚数を質問している。
+      // 1枚以上のものだけを作業区分に並べ、合計枚数は貼った枚数（新規＋貼替え）とする
+      const WORK_ITEMS = [
+        { key: "新規枚数",   label: "新規",   posted: true  },
+        { key: "貼替え枚数", label: "貼替え", posted: true  },
+        { key: "撤去枚数",   label: "撤去",   posted: false },
+      ];
+      const works = WORK_ITEMS
+        .map(w => ({ label: w.label, posted: w.posted, count: parseInt(String(a[w.key] || "0"), 10) || 0 }))
+        .filter(w => w.count > 0);
+      const mode = works.length
+        ? works.map(w => `${w.label}${w.count}枚`).join("、")
+        : "（枚数未記入）";
+      const totalCount = works.filter(w => w.posted).reduce((s, w) => s + w.count, 0);
+      const total = totalCount > 0 ? `${totalCount}枚` : "";
       const posterType = a["ポスター種類"] || "";
-      const total = a["合計枚数"] || "";
       const address = a["住所"] || "";
       const name = a["氏名、企業名等"] || "";
       const memberType = a["党員種別"] || "";
