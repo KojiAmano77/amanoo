@@ -7,16 +7,21 @@
 <meta name="referrer" content="no-referrer">
 <title>ポスター貼り報告</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="/static/css/poster.css?v=6">
+<link rel="stylesheet" href="/static/css/poster.css?v=10">
 </head>
 <body class="report">
 
 <header class="topbar">
-  <div class="title" id="electionName">読み込み中…</div>
+  <div class="title-row">
+    <div class="title" id="electionName">読み込み中…</div>
+    <!-- 管理ページ（ログインが必要。管理者・記録編集者は組の調整、ほかの人は進捗と写真の確認ができる） -->
+    <a class="admin-link" href="/poster">管理ページ ›</a>
+  </div>
   <div class="group-row hidden" id="groupRow">
     <label for="groupSel">担当</label>
     <span class="gdot" id="groupDot"></span>
     <select id="groupSel"></select>
+    <button type="button" class="route-btn" id="routeBtn">🚗 組内ルート提案</button>
   </div>
   <div class="progress"><span id="progressLabel"></span><span id="doneCount">-</span> / <span id="totalCount">-</span> か所 完了</div>
   <div class="bar"><div class="bar-fill" id="barFill"></div></div>
@@ -93,6 +98,6 @@
 <script>var GSI = {};</script>
 <script src="https://maps.gsi.go.jp/js/muni.js"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="/static/js/poster.js?v=6"></script>
+<script src="/static/js/poster.js?v=8"></script>
 </body>
 </html>

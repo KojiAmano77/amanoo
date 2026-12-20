@@ -118,6 +118,64 @@
     renderAll();
   };
 
+  // ------------------------------------------------------------ 組を回るルート提案（Googleマップ）
+  // GoogleマップのURLで渡せる経由地は最大9か所（目的地を含め10か所）。それより多い組は、
+  // 近い10か所ずつ案内し、回り終えたらもう一度押してもらう（完了済みは除いて現在地から計算し直す）
+  const ROUTE_MAX_STOPS = 10;
+
+  function planRoute(start, points) {
+    // 近い順にたどる（最近傍法）
+    const left = [...points];
+    const order = [];
+    let cur = start;
+    while (left.length) {
+      let bi = 0;
+      for (let i = 1; i < left.length; i++) if (distM(cur, left[i]) < distM(cur, left[bi])) bi = i;
+      cur = left.splice(bi, 1)[0];
+      order.push(cur);
+    }
+    // 2-opt：経路が交差している区間を逆向きにして短くする（出発点は現在地で固定、終点は自由）
+    const path = [start, ...order];
+    const d = (a, b) => (a && b ? distM(a, b) : 0);
+    let improved = true;
+    for (let pass = 0; improved && pass < 50; pass++) {
+      improved = false;
+      for (let i = 0; i < path.length - 2; i++) {
+        for (let k = i + 2; k < path.length; k++) {
+          const before = d(path[i], path[i + 1]) + d(path[k], path[k + 1]);
+          const after = d(path[i], path[k]) + d(path[i + 1], path[k + 1]);
+          if (after + 0.01 < before) {
+            path.splice(i + 1, k - i, ...path.slice(i + 1, k + 1).reverse());
+            improved = true;
+          }
+        }
+      }
+    }
+    return path.slice(1);
+  }
+
+  $("routeBtn").onclick = () => {
+    if (!myGroup) { toast("先に「担当」で組を選んでください"); return; }
+    if (!pos) { toast("現在地を取得しています。少し待ってからもう一度押してください"); return; }
+    const todo = boards.filter(b => b.group === myGroup && !b.done);
+    if (!todo.length) { toast(`🎉 ${gName(myGroup)}の掲示板はすべて完了しています`); return; }
+    const route = planRoute(pos, todo);
+    const stops = route.slice(0, ROUTE_MAX_STOPS);
+    const ll = b => `${b.lat},${b.lon}`;
+    const params = new URLSearchParams({
+      api: "1",
+      origin: `${pos.lat},${pos.lon}`,
+      destination: ll(stops[stops.length - 1]),
+      travelmode: "driving",
+    });
+    if (stops.length > 1) params.set("waypoints", stops.slice(0, -1).map(ll).join("|"));
+    const rest = todo.length - stops.length;
+    toast(rest > 0
+      ? `近い${stops.length}か所のルートを開きます。回り終えたら、もう一度このボタンを押すと残り${rest}か所の続きを案内します`
+      : `${gName(myGroup)}の未完了${stops.length}か所を回るルートを開きます`, 6000);
+    window.open(`https://www.google.com/maps/dir/?${params}`, "_blank", "noopener");
+  };
+
   function renderProgress() {
     const mine = boards.filter(inMyGroup);
     const done = mine.filter(b => b.done).length;
@@ -502,7 +560,7 @@
     document.querySelectorAll(".pane").forEach(p => p.classList.toggle("active", p.id === `tab-${name}`));
     if (name === "camera") startCamera(); else stopCamera();
     if (name === "map" && map) setTimeout(() => map.invalidateSize(), 50);
-    if (name === "list") renderList();
+    if (name === "list") { renderList(); measureSticky(); }
   }
   document.querySelectorAll(".tab").forEach(t => (t.onclick = () => showTab(t.dataset.tab)));
 
@@ -521,6 +579,20 @@
   };
   $("nameInput").addEventListener("keydown", e => { if (e.key === "Enter") $("nameOk").click(); });
   $("changeName").onclick = askName;
+
+  // 上部の帯と絞り込み欄の高さを測り、一覧の固定位置（CSSの --topbar-h, --tools-h）に使う
+  function measureSticky() {
+    const root = document.documentElement.style;
+    root.setProperty("--topbar-h", `${document.querySelector(".topbar").offsetHeight}px`);
+    root.setProperty("--tools-h", `${document.querySelector(".list-tools").offsetHeight}px`);
+  }
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(measureSticky);
+    ro.observe(document.querySelector(".topbar"));
+    ro.observe(document.querySelector(".list-tools"));
+  }
+  window.addEventListener("resize", measureSticky);
+  measureSticky();
 
   // ------------------------------------------------------------ 開始
   $("reporterName").textContent = reporter;

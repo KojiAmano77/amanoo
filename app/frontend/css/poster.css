@@ -17,11 +17,21 @@ a { color: #1565c0; }
   padding-top: max(8px, env(safe-area-inset-top));
 }
 .topbar .title { font-weight: bold; font-size: 1.05rem; }
+.topbar .title-row { display: flex; align-items: center; gap: 8px; }
+.topbar .admin-link {
+  margin-left: auto; flex-shrink: 0; color: #fff; font-size: .85rem; text-decoration: none;
+  border: 1px solid rgba(255,255,255,.6); border-radius: 14px; padding: 3px 10px;
+}
 .topbar .progress { font-size: .95rem; margin: 2px 0 4px; }
 .topbar .progress span { font-weight: bold; font-size: 1.2rem; }
 .group-row { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; font-size: .95rem; }
 .group-row select { font-size: 1rem; padding: 4px 6px; border-radius: 6px; border: 0; }
-.gdot { width: 16px; height: 16px; border-radius: 50%; border: 2px solid #fff; display: inline-block; }
+.route-btn {
+  margin-left: auto; flex-shrink: 0; border: 0; border-radius: 6px; padding: 5px 10px;
+  background: #ffeb3b; color: #333; font-size: .9rem; font-weight: bold; cursor: pointer;
+}
+.route-btn:active { background: #fdd835; }
+.gdot {width: 16px; height: 16px; border-radius: 50%; border: 2px solid #fff; display: inline-block; }
 .gchip { display: inline-block; color: #fff; font-size: .75rem; font-weight: bold; padding: 1px 6px; border-radius: 8px; text-shadow: 0 0 2px rgba(0,0,0,.6); }
 .bar { height: 6px; background: rgba(255,255,255,.3); border-radius: 3px; overflow: hidden; }
 .bar-fill { height: 100%; width: 0; background: #ffeb3b; transition: width .4s; }
@@ -35,9 +45,16 @@ a { color: #1565c0; }
 .pane { display: none; }
 .pane.active { display: block; }
 
+/* 撮影タブは画面の高さ（上部の帯を除く）にちょうど収め、スクロールしなくてもシャッターが見えるようにする。
+   プレビューは、住所欄とシャッターの残りの高さを使う（--topbar-h は poster.js が入れる） */
+#tab-camera.active {
+  display: flex; flex-direction: column;
+  height: calc(100vh - var(--topbar-h, 0px));
+  height: calc(100dvh - var(--topbar-h, 0px));
+}
 .viewfinder {
   position: relative; background: #000;
-  width: 100%; aspect-ratio: 3 / 4; max-height: 58vh;
+  width: 100%; flex: 1 1 auto; min-height: 140px;
   overflow: hidden;
 }
 .viewfinder video { width: 100%; height: 100%; object-fit: cover; display: block; transition: opacity .15s; }
@@ -52,7 +69,8 @@ a { color: #1565c0; }
 .locbox .coords { font-size: .85rem; color: #555; margin-top: 2px; }
 .locbox .nearest { font-size: .95rem; margin-top: 6px; }
 
-.shutter-row { display: flex; justify-content: center; padding: 16px 0 8px; }
+.locbox, .shutter-row, .reporter-line { flex-shrink: 0; }
+.shutter-row { display: flex; justify-content: center; padding: 10px 0 4px; }
 /* カメラアプリのシャッターボタン：白い輪の中に白い丸 */
 .shutter {
   width: 84px; height: 84px; border-radius: 50%;
@@ -63,17 +81,21 @@ a { color: #1565c0; }
 .shutter span { display: block; width: 100%; height: 100%; border-radius: 50%; background: #fff; transition: transform .1s; }
 .shutter:active span { transform: scale(.88); }
 .shutter:disabled { opacity: .4; }
-.reporter-line { text-align: center; font-size: .9rem; color: #555; padding-bottom: 24px; }
+.reporter-line { text-align: center; font-size: .9rem; color: #555; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
 .link { border: 0; background: none; color: #1565c0; text-decoration: underline; font-size: .9rem; }
 
-.list-tools { display: flex; flex-wrap: wrap; gap: 12px; padding: 10px 12px; background: #fff; border-bottom: 1px solid #ddd; }
+/* 絞り込み欄は、一覧をスクロールしても上部の帯のすぐ下に残す（帯の高さは poster.js が --topbar-h に入れる） */
+.list-tools {
+  display: flex; flex-wrap: wrap; gap: 12px; padding: 10px 12px; background: #fff; border-bottom: 1px solid #ddd;
+  position: sticky; top: var(--topbar-h, 0px); z-index: 900; box-shadow: 0 2px 4px rgba(0,0,0,.06);
+}
 .list-tools label { display: flex; align-items: center; gap: 4px; }
 .list-tools input { width: 20px; height: 20px; }
 .list-tools .sort { margin-left: auto; }
 
 table.boards { width: 100%; border-collapse: collapse; background: #fff; }
 table.boards th, table.boards td { padding: 10px 8px; border-bottom: 1px solid #eee; text-align: left; vertical-align: top; }
-table.boards th { background: #fafafa; font-size: .85rem; color: #666; position: sticky; top: 0; }
+table.boards th { background: #fafafa; font-size: .85rem; color: #666; position: sticky; top: calc(var(--topbar-h, 0px) + var(--tools-h, 0px)); z-index: 800; }
 table.boards td.num { font-weight: bold; white-space: nowrap; }
 table.boards td.st { white-space: nowrap; }
 table.boards tr.done { background: #eef7ee; }
