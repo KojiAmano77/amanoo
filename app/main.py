@@ -22,6 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 import chatwork_service
 import sheet_service
 import poster
+import visit
 from activity_report import (
     REPORT_ACTIVITY_TYPES, ActivityReport, build_message, build_memo, build_gpx, clean_segments, lonlat_only, parse_date,
 )
@@ -227,6 +228,9 @@ create_tables()
 
 # 選挙ポスター貼りの報告（/poster, /api/poster/...）
 app.include_router(poster.router)
+
+# あいさつ回り（/visit, /api/visit/...）
+app.include_router(visit.router)
 
 @app.get("/favicon.ico")
 async def favicon():
@@ -891,7 +895,8 @@ async def get_current_user_info(current_user: User = Depends(get_current_user)):
         "email": current_user.email,
         "is_admin": current_user.is_admin,
         "is_readonly": current_user.is_readonly,
-        "is_editor": current_user.is_editor
+        "is_editor": current_user.is_editor,
+        "can_visit": bool(current_user.can_visit),
     }
 
 @app.get("/admin/users")

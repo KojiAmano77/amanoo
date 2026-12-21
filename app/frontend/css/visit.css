@@ -1,0 +1,67 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; font-size: 16px; color: #222; background: #f4f5f7; }
+[hidden] { display: none !important; }
+a { color: #1565c0; }
+
+.layout { display: grid; height: 100vh; height: 100dvh; grid-template: auto 1fr / 420px 1fr; grid-template-areas: "head head" "panel map"; }
+header { grid-area: head; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; background: #fff; border-bottom: 1px solid #ccc; }
+header h1 { font-size: 1.15rem; margin: 0; }
+header select { font-size: 1rem; padding: 7px; max-width: 320px; min-width: 0; flex: 0 1 auto; }
+#panel { grid-area: panel; overflow-y: auto; padding: 12px; overscroll-behavior: contain; }
+#mapArea { grid-area: map; position: relative; min-height: 0; }
+#map { position: absolute; inset: 0; z-index: 0; }
+#locateBtn { position: absolute; right: 10px; bottom: 28px; z-index: 5; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+#pickBar { position: absolute; left: 50px; right: 60px; top: 10px; z-index: 5; background: #fff8e1; border: 2px solid #f9a825; border-radius: 8px; padding: 8px 10px; }
+
+.btn { display: inline-block; font: inherit; font-size: .95rem; padding: 8px 12px; border: 1px solid #aaa; border-radius: 6px; background: #fff; color: #222; text-decoration: none; cursor: pointer; white-space: nowrap; }
+.btn.primary { background: #1565c0; border-color: #1565c0; color: #fff; }
+.btn.danger { color: #b71c1c; border-color: #d99; }
+.btn.on { background: #2e7d32; border-color: #2e7d32; color: #fff; }
+.btn.absent.on { background: #e65100; border-color: #e65100; }
+.btn:disabled { opacity: .5; cursor: default; }
+
+h2 { font-size: 1.15rem; margin: 8px 0; }
+.note { font-size: .9rem; color: #555; margin: 6px 0; line-height: 1.6; }
+.warn { background: #fff8e1; border: 1px solid #f0d58a; border-radius: 6px; padding: 8px 10px; font-size: .92rem; margin: 8px 0; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.box { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 10px; margin: 8px 0; }
+.box input[type=number] { width: 4.5em; font-size: 1rem; padding: 6px; }
+
+.district { display: flex; width: 100%; align-items: center; gap: 10px; text-align: left; font: inherit; background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 11px 12px; margin: 6px 0; cursor: pointer; }
+.district:hover { background: #eef4fc; }
+.district .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.district b { flex: 1; }
+.district small { color: #555; }
+
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.tabs .btn { border-width: 2px; }
+.tabs .btn.active { color: #fff; }
+
+.stop { display: flex; gap: 10px; background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 10px; margin: 8px 0; }
+.stop.finished { opacity: .55; }
+.stop.focus { border-color: #1565c0; box-shadow: 0 0 0 2px #90caf9; }
+.num { flex: none; width: 32px; height: 32px; border-radius: 50%; color: #fff; font-weight: bold; display: flex; align-items: center; justify-content: center; border: 0; font-size: .9rem; cursor: pointer; }
+.stop-body { flex: 1; min-width: 0; }
+.leg { font-size: .85rem; color: #555; }
+.person { padding: 6px 0 8px; }
+.person + .person { border-top: 1px solid #eee; }
+.person .name { font-weight: bold; font-size: 1.05rem; }
+.person .addr { font-size: .95rem; }
+.person .memo { font-size: .9rem; color: #444; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chip { display: inline-block; font-size: .78rem; font-weight: normal; padding: 1px 7px; border-radius: 9px; background: #e3e7ec; }
+.chip.warn-chip { background: #ffe0b2; }
+.person .row { margin: 6px 0 0; gap: 6px; }
+.person .btn { padding: 7px 10px; font-size: .9rem; }
+
+.pin { color: #fff; border: 2px solid #fff; border-radius: 50%; font-weight: bold; font-size: 12px; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 3px rgba(0,0,0,.6); }
+.pin.finished { opacity: .45; }
+.district-name { background: none; border: 0; box-shadow: none; font-weight: bold; color: #333; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+
+#toast { position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%); background: #333; color: #fff; padding: 10px 18px; border-radius: 8px; z-index: 2000; max-width: 92vw; }
+
+@media (max-width: 800px) {
+  .layout { grid-template: auto 40vh 1fr / 100%; grid-template-areas: "head" "map" "panel"; }
+  header h1 { font-size: 1rem; }
+  header select { flex: 1 1 160px; }
+}

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>あいさつ回り</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="/static/css/visit.css?v=1">
+</head>
+<body>
+<div class="layout">
+  <header>
+    <a href="/activity" title="活動記録マップへ戻る">← マップ</a>
+    <h1>あいさつ回り</h1>
+    <select id="listSelect" aria-label="名簿を選ぶ" hidden></select>
+    <button class="btn primary" id="uploadBtn" hidden>スマート選挙名簿を読み込む</button>
+    <button class="btn danger" id="deleteBtn" hidden>名簿を削除</button>
+  </header>
+  <main id="panel" aria-live="polite"><p class="note">読み込み中…</p></main>
+  <section id="mapArea">
+    <div id="map"></div>
+    <button class="btn" id="locateBtn">📍 現在地</button>
+    <div id="pickBar" hidden><span id="pickText"></span> <button class="btn" id="pickCancel">やめる</button></div>
+  </section>
+</div>
+<input type="file" id="csvFile" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+<div id="toast" role="status" hidden></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/static/js/visit.js?v=4"></script>
+</body>
+</html>

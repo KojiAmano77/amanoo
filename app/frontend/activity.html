@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" integrity="sha384-5e2ESR8Ycmos6g3gAKr1Jvwye8sW4U1u/cAKulfVJnkakCcMqhOudbtPnvJ+nbv7" crossorigin="anonymous" />
-    <link rel="stylesheet" href="/static/css/activity.css?v=16">
+    <link rel="stylesheet" href="/static/css/activity.css?v=18">
 </head>
 <body>
     <div class="container">
@@ -33,6 +33,10 @@
                     <rect x="4.5" y="15" width="2" height="7" rx=".5"/>
                     <rect x="17.5" y="15" width="2" height="7" rx=".5"/>
                 </svg>
+            </a>
+            <!-- 支援者の名簿を扱うため、名簿の閲覧可（users.can_visit）の人にだけ表示する（activity.js の getCurrentUser） -->
+            <a href="/visit" id="visit-link" title="あいさつ回り（名簿を小学校区ごとに分けてルートを作る）" style="display:none;">
+                <i class="fa-solid fa-route"></i>
             </a>
             <div class="user-info">
                 <span class="user-avatar">👤</span>
@@ -344,7 +348,7 @@
     <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
     <script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
     <script src="https://maps.gsi.go.jp/js/muni.js"></script>
-    <script src="/static/js/activity.js?v=49"></script>
+    <script src="/static/js/activity.js?v=51"></script>
     <script src="/static/js/route-recorder.js?v=15"></script>
 </body>
 </html>

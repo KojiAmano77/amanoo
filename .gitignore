@@ -31,3 +31,7 @@ certbot/conf/csr/
 # 秘密の値が入っている古いGASの控え・ログ（コミットしない）
 app/tests/変更前GAS.gs
 ssl-renew.log
+# 支援者の名簿（個人情報。コミットしない）と、名簿を暗号化する鍵
+app/instance/
+app/*名簿*.csv
+app/*名簿*.xlsx

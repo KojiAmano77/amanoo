@@ -78,6 +78,7 @@ exit    # グループ設定を反映するため、いったんログアウト�
 rsync -az -e "ssh -i <鍵>" \
   --exclude '__pycache__' --exclude 'ssl-renew.log' \
   --exclude 'deploy/oracle/letsencrypt' --exclude 'deploy/oracle/backups' --exclude 'deploy/oracle/certbot-www' \
+  --exclude 'app/instance' \
   /home/koji/fastapi_nginx_project/ ubuntu@<新IP>:~/fastapi_nginx_project/
 ```
 
@@ -212,7 +213,9 @@ docker compose run --rm --entrypoint certbot certbot renew --webroot -w /var/www
 無料枠のサーバーは、予告なく止まったり回収されたりする報告があります。データをサーバーの外に置いておきます。
 
 - `backup-db.sh`：毎日、データベースを `backups/` に保存（14日分）
-- `send-backup.py`：週1回、最新のバックアップを管理者（`.env` の `ADMIN_EMAIL`、空なら `FROM_EMAIL`）へメールで送る
+- `send-backup.py`：週1回、最新のバックアップを管理者（`.env` の `ADMIN_EMAIL`、空なら `FROM_EMAIL`）へメールで送る。
+  あいさつ回りの名簿（`visit_*` の表）は除いたもの（`mail_*.sql.gz`）を送る。名簿はサーバー内の `activity_*.sql.gz` にだけ、暗号化された状態で残る
+- 名簿の暗号の鍵は `app/instance/visit_data.key`（初回に自動で作られる。バックアップには含まれない）。サーバーを移すときは、鍵も一緒に移すか、名簿を読み込み直す
 
 まず手動で1回ずつ動かして確認します。
 

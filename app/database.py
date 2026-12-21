@@ -3,6 +3,7 @@ from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship
 from datetime import datetime
+from visit_crypto import EncryptedFloat, EncryptedText
 import os
 import time
 import json
@@ -46,6 +47,7 @@ class User(Base):
     is_admin = Column(Boolean, default=False, nullable=False)
     is_readonly = Column(Boolean, default=False, nullable=False)
     is_editor = Column(Boolean, default=False, nullable=False)   # 記録編集者：他人の記録も編集・削除できる（ユーザー管理は不可）
+    can_visit = Column(Boolean, default=False, nullable=False)   # あいさつ回りの名簿（支援者の個人情報）を見られる
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=True)
     
@@ -163,6 +165,63 @@ class PosterPhoto(Base):
     board = relationship("PosterBoard", back_populates="photos")
 
 
+class VisitList(Base):
+    """あいさつ回り：取り込んだ名簿1つ"""
+    __tablename__ = "visit_lists"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(EncryptedText(), nullable=False)
+    created_by = Column(String(50), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    people = relationship("VisitPerson", back_populates="visit_list", cascade="all, delete-orphan")
+    routes = relationship("VisitRoute", back_populates="visit_list", cascade="all, delete-orphan")
+
+
+class VisitPerson(Base):
+    """あいさつ回り：名簿の1人。個人情報なので、APIは「名簿の閲覧可」の人にだけ返す。個人を特定できる列は暗号化して保存する（visit_crypto.py）"""
+    __tablename__ = "visit_people"
+
+    id = Column(Integer, primary_key=True, index=True)
+    list_id = Column(Integer, ForeignKey("visit_lists.id"), nullable=False, index=True)
+    row_no = Column(Integer, nullable=False)          # 名簿での並び順
+    name = Column(EncryptedText(), nullable=False)
+    kana = Column(EncryptedText(), nullable=True)
+    rank = Column(EncryptedText(), nullable=True)
+    age = Column(EncryptedText(), nullable=True)
+    memo = Column(EncryptedText(), nullable=True)
+    tag = Column(EncryptedText(), nullable=True)
+    zipcode = Column(EncryptedText(), nullable=True)
+    address = Column(EncryptedText(), nullable=False)     # 市区町村〜番地・号
+    building = Column(EncryptedText(), nullable=True)     # 建物名・部屋番号
+    latitude = Column(EncryptedFloat(), nullable=True)
+    longitude = Column(EncryptedFloat(), nullable=True)
+    geo_level = Column(String(10), nullable=False)    # exact 番地まで一致 / near 近い番地 / town 町の中心 / none 不明 / manual 手で直した
+    district = Column(String(50), nullable=True)      # 小学校区
+    near_border = Column(Boolean, default=False, nullable=False)  # 学区の境目のすぐ近く
+    status = Column(String(10), default="", nullable=False)       # "" 未訪問 / done 訪問済み / absent 不在
+    visit_note = Column(EncryptedText(), nullable=True)
+    visited_at = Column(DateTime, nullable=True)
+    visited_by = Column(String(50), nullable=True)
+
+    visit_list = relationship("VisitList", back_populates="people")
+
+
+class VisitRoute(Base):
+    """あいさつ回り：小学校区ごとに作ったルート（1学区に1つ。作り直すと置き換える）"""
+    __tablename__ = "visit_routes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    list_id = Column(Integer, ForeignKey("visit_lists.id"), nullable=False, index=True)
+    district = Column(String(50), nullable=False)
+    per_course = Column(Integer, nullable=False)
+    courses = Column(EncryptedText(long=True), nullable=False)  # コースごとの回る順と道のり（JSON）
+    stale = Column(Boolean, default=False, nullable=False)                      # 作った後に位置を直した
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    visit_list = relationship("VisitList", back_populates="routes")
+
+
 def get_db():
     db = SessionLocal()
     try:
@@ -201,6 +260,9 @@ def create_tables():
                 if "is_editor" not in user_columns:
                     with engine.begin() as conn:
                         conn.execute(text("ALTER TABLE users ADD COLUMN is_editor BOOLEAN NOT NULL DEFAULT FALSE"))
+                if "can_visit" not in user_columns:
+                    with engine.begin() as conn:
+                        conn.execute(text("ALTER TABLE users ADD COLUMN can_visit BOOLEAN NOT NULL DEFAULT FALSE"))
                 if "updated_at" not in user_columns:
                     with engine.begin() as conn:
                         conn.execute(text("ALTER TABLE users ADD COLUMN updated_at DATETIME NULL"))

@@ -552,6 +552,11 @@ async function getCurrentUser() {
                 userBadge.textContent = user.username;
             }
 
+            const visitLink = document.getElementById('visit-link');
+            if (visitLink && user.can_visit) {
+                visitLink.style.display = '';
+            }
+
             const adminTab = document.getElementById('admin-tab');
             if (adminTab) {
                 adminTab.classList.toggle('hidden', !currentUserIsAdmin);

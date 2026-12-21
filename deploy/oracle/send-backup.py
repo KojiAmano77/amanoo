@@ -1,7 +1,8 @@
 """最新のDBバックアップを管理者宛てにメール添付で送る（サーバー外への退避）。
 
 無料サーバーが突然止まったり消えたりしても復元できるようにするためのもの。
-backup-db.sh が作った /backups/activity_*.sql.gz のうち最新の1つを送る。
+backup-db.sh が作った /backups/mail_*.sql.gz（あいさつ回りの名簿 visit_* を除いたもの）のうち最新の1つを送る。
+名簿の表はメールに含めない。復元後、名簿は空の表として自動で作られる（名簿は元のファイルから読み込み直す）。
 
 アプリのコンテナ内で実行する（SMTP設定は .env のものを使う）:
     docker exec activity_app python /opt/send-backup.py
@@ -24,7 +25,7 @@ sys.path.insert(0, "/app")
 import aiosmtplib
 from email_service import ADMIN_EMAIL, FROM_EMAIL, SMTP_PASSWORD, SMTP_PORT, SMTP_SERVER, SMTP_USERNAME
 
-BACKUP_GLOB = "/backups/activity_*.sql.gz"
+BACKUP_GLOB = "/backups/mail_*.sql.gz"
 MAX_ATTACH_BYTES = 20 * 1024 * 1024  # Gmailの添付上限(25MB)に余裕を持たせる
 MAX_AGE_HOURS = 48                   # これより古いものしか無ければ、バックアップが止まっているとみなす
 

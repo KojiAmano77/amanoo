@@ -43,6 +43,13 @@ body {
     margin-left: 16px;
 }
 
+#visit-link {
+    font-size: 1.5rem;
+    color: #AD1457;
+    text-decoration: none;
+    margin-left: 16px;
+}
+
 #poster-link {
     font-size: 1.5rem;
     color: #1565C0;
@@ -119,6 +126,35 @@ body {
     
     .header h1 {
         font-size: 1.1rem;
+    }
+}
+/* スマホ：タイトルを1段目に1行で、アイコンとユーザー名を2段目に並べる
+   （アイコンが増えるとタイトルが1〜2文字ずつ折り返され、縦長になってしまうため） */
+@media (max-width: 767px) {
+    .header {
+        flex-wrap: wrap;
+        row-gap: 6px;
+        column-gap: 4px;
+    }
+    .header h1 {
+        flex: 0 0 100%;
+        font-size: clamp(1rem, 5vw, 1.2rem);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    #calendar-link, #where-link, #poster-link, #visit-link {
+        margin-left: 0;
+        padding: 4px 8px;   /* 指で押しやすいよう、押せる範囲を広げる */
+        font-size: 1.4rem;
+        line-height: 1;
+    }
+}
+/* 幅の狭いスマホ（iPhone SE 初代など）でも、アイコンとログアウトを2段目に収める */
+@media (max-width: 360px) {
+    #calendar-link, #where-link, #poster-link, #visit-link {
+        padding: 4px 5px;
+        font-size: 1.3rem;
     }
 }
 input, select, textarea, button {
