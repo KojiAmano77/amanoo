@@ -173,6 +173,8 @@ class VisitList(Base):
     name = Column(EncryptedText(), nullable=False)
     created_by = Column(String(50), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+    # 元の名簿の見出し行・列の対応・文字コード（JSON）。書き出すときに元の様式を保つため
+    source_meta = Column(EncryptedText(long=True), nullable=True)
 
     people = relationship("VisitPerson", back_populates="visit_list", cascade="all, delete-orphan")
     routes = relationship("VisitRoute", back_populates="visit_list", cascade="all, delete-orphan")
@@ -194,6 +196,8 @@ class VisitPerson(Base):
     zipcode = Column(EncryptedText(), nullable=True)
     address = Column(EncryptedText(), nullable=False)     # 市区町村〜番地・号
     building = Column(EncryptedText(), nullable=True)     # 建物名・部屋番号
+    source_row = Column(EncryptedText(), nullable=True)   # 元の名簿の行（JSONの配列）。住所を書き換えるとここも書き換える
+    address_edited = Column(Boolean, default=False, nullable=False)   # 住所を手で書き換えた
     latitude = Column(EncryptedFloat(), nullable=True)
     longitude = Column(EncryptedFloat(), nullable=True)
     geo_level = Column(String(10), nullable=False)    # exact 番地まで一致 / near 近い番地 / town 町の中心 / none 不明 / manual 手で直した
@@ -292,6 +296,18 @@ def create_tables():
                 if "group_no" not in board_columns:
                     with engine.begin() as conn:
                         conn.execute(text("ALTER TABLE poster_boards ADD COLUMN group_no INT NULL"))
+            if "visit_lists" in inspector.get_table_names():
+                # あいさつ回り：元の名簿の様式を保って書き出すための列（暗号化して入れるので TEXT）
+                if "source_meta" not in {c["name"] for c in inspector.get_columns("visit_lists")}:
+                    with engine.begin() as conn:
+                        conn.execute(text("ALTER TABLE visit_lists ADD COLUMN source_meta MEDIUMTEXT NULL"))
+                people_columns = {c["name"] for c in inspector.get_columns("visit_people")}
+                if "source_row" not in people_columns:
+                    with engine.begin() as conn:
+                        conn.execute(text("ALTER TABLE visit_people ADD COLUMN source_row TEXT NULL"))
+                if "address_edited" not in people_columns:
+                    with engine.begin() as conn:
+                        conn.execute(text("ALTER TABLE visit_people ADD COLUMN address_edited BOOLEAN NOT NULL DEFAULT FALSE"))
             print("Database tables created successfully!")
             return
         except Exception as e:

@@ -15,6 +15,7 @@
   let course = 0;
   let focusStop = null;
   let picking = null;        // 位置を直している人のid
+  let editingAddr = null;    // 住所を書き換えている人のid
   let minutes = Number(localStorage.getItem("visit_minutes")) || 5;
   let perCourse = 25, onlyUnvisited = false;
   let busy = false;
@@ -105,8 +106,19 @@
             icon: active ? pinIcon(si + 1, color(ci), stopFinished(s)) : pinIcon("", color(ci), true, 12),
             zIndexOffset: active ? 1000 - si : 0,
           }).addTo(pins);
-          m.on("click", () => { course = ci; showStop(si); });
+          m.on("click", e => { if (picking !== null) return placeAt(e.latlng); course = ci; showStop(si); });
         });
+      });
+      // ルートを作った後に位置を直した人（またはルートに入っていない人）は、番号ピンが元の場所のままなので別に示す
+      const at = new Map();
+      route.courses.forEach(c => c.stops.forEach(s => s.people.forEach(id => at.set(id, s))));
+      people.forEach(p => {
+        if (p.lat === null || (p.district ?? NONE) !== district) return;
+        const s = at.get(p.id);
+        if (s && Math.abs(s.lat - p.lat) < 1e-6 && Math.abs(s.lon - p.lon) < 1e-6) return;
+        if (s) L.polyline([[s.lat, s.lon], [p.lat, p.lon]], { color: "#e65100", weight: 2, dashArray: "4 4", interactive: false }).addTo(pins);
+        L.circleMarker([p.lat, p.lon], { radius: 8, color: "#fff", weight: 2, fillColor: "#e65100", fillOpacity: 1 })
+          .bindPopup(`<b>${esc(p.name)}</b><br>直した位置です。ルートにはまだ入っていません。<br>「ルートを作り直す」で反映されます。`).addTo(pins);
       });
     } else {
       const names = districtNames();
@@ -123,19 +135,21 @@
     }
   }
 
-  // 現在地（もう一度押すと止める）
+  // 現在地：押すと追いかけ続け（緑色・「止める」表示）、もう一度押すと止める
   let watchId = null, me = null;
+  function stopLocate() {
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+    if (me) me.remove();
+    me = null;
+    $("locateBtn").classList.remove("on");
+    $("locateBtn").textContent = "📍 現在地";
+  }
   $("locateBtn").onclick = () => {
-    if (watchId !== null) {
-      navigator.geolocation.clearWatch(watchId);
-      watchId = null;
-      if (me) me.remove();
-      me = null;
-      $("locateBtn").classList.remove("on");
-      return;
-    }
+    if (watchId !== null) return stopLocate();
     if (!navigator.geolocation) return toast("この端末では現在地を使えません");
     $("locateBtn").classList.add("on");
+    $("locateBtn").textContent = "📍 現在地を止める";
     watchId = navigator.geolocation.watchPosition(pos => {
       const at = [pos.coords.latitude, pos.coords.longitude];
       if (me) me.setLatLng(at);
@@ -143,7 +157,11 @@
         me = L.circleMarker(at, { radius: 9, color: "#fff", weight: 3, fillColor: "#2979ff", fillOpacity: 1, interactive: false }).addTo(map);
         map.setView(at, Math.max(map.getZoom(), 16));
       }
-    }, () => toast("現在地を取得できません。位置情報の許可を確認してください"), { enableHighAccuracy: true, maximumAge: 5000 });
+    }, err => {
+      // 許可されていないときは追いかけを止めて、ボタンを元に戻す（一時的に取れないだけなら続ける）
+      if (err.code === err.PERMISSION_DENIED) stopLocate();
+      toast("現在地を取得できません。位置情報の許可を確認してください");
+    }, { enableHighAccuracy: true, maximumAge: 5000 });
   };
 
   // ---------------------------------------------------------------- 左の欄
@@ -168,7 +186,15 @@
     const when = p.visited_at ? `${new Date(p.visited_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })} ${p.visited_by ?? ""}` : "";
     return `<div class="person" data-person="${p.id}">
       <div><span class="name">${esc(p.name)}</span> ${p.kana ? `<small>${esc(p.kana)}</small>` : ""} ${chips.join(" ")}</div>
-      <div class="addr">${esc(p.address)} ${esc(p.building)}</div>
+      ${editingAddr === p.id ? `<div class="addr-edit">
+          ${p.address_parts && list.address_fields
+            // 名簿の住所の列ごとに書き換える（書き出したときに、元の名簿の同じ列に入る）
+            ? list.address_fields.map(([key, label]) => `<label>${esc(label)}<input type="text" data-part="${key}" maxlength="255" value="${esc(p.address_parts[key])}"></label>`).join("")
+            : `<label>住所<input type="text" name="address" maxlength="255" value="${esc(p.address)}"></label>
+               <label>建物・部屋<input type="text" name="building" maxlength="255" value="${esc(p.building)}"></label>`}
+          <p class="note">住所を書き換えても、地図の位置は変わりません。位置は「位置を直す」で直してください。</p>
+          <div class="row"><button class="btn primary" data-act="addrSave">保存</button><button class="btn" data-act="addrCancel">やめる</button></div></div>`
+        : `<div class="addr">${esc(p.address)} ${esc(p.building)}${p.address_edited ? ' <span class="chip">書き換え済み</span>' : ""} <button class="link-btn" data-act="addrEdit">住所を書き換える</button></div>`}
       ${p.memo ? `<div class="memo">${esc(p.memo)}</div>` : ""}
       ${p.visit_note ? `<div class="memo">📝 ${esc(p.visit_note)}</div>` : ""}
       ${when ? `<div class="leg">${esc(when)}</div>` : ""}
@@ -185,8 +211,14 @@
     const rough = all.filter(p => GEO_LABEL[p.geo_level]), border = all.filter(p => p.near_border && !GEO_LABEL[p.geo_level]);
     return `<h2>小学校区ごとの人数</h2>
       <p class="note">全${all.length}人 ／ 訪問済み ${all.filter(isDone).length}人。学区を押すと、名簿と回る順番が出ます。</p>
-      <div class="row"><button class="btn" data-act="csv">学区順の名簿をCSVで保存</button></div>
-      <p class="note">名簿は個人情報です。回り終えたら、上の「名簿を削除」で消してください。CSVで保存したファイルも、使い終えたら端末から消してください。</p>
+      <div class="box"><b>結果を書き出す</b>
+        <p class="note">${list.address_fields
+          ? "読み込んだ名簿と同じ列・同じ順に、書き換えた住所を入れて出します。右端に小学校区・回る順・訪問結果・訪問メモ・位置（緯度・経度）の列を足しています。スマート選挙に読み込み直すときに右端の列が邪魔なら、消してから読み込んでください。"
+          : "この名簿は、元の名簿の列の並びを覚える仕組みを入れる前に読み込んだため、決まった列（氏名・住所など）で出します。元の様式で出すには、名簿を読み込み直してください。"}</p>
+        <div class="row"><button class="btn" data-export="xlsx">Excel（.xlsx）</button><button class="btn" data-export="csv">CSV</button><button class="btn" data-export="kml">Googleマイマップ用（KML）</button></div>
+        <p class="note">Excelには「学区別の集計」のシートも付きます。KMLはGoogleマイマップの「インポート」で読み込めます（訪問済み＝緑、不在＝橙、未訪問＝青）。</p></div>
+      <div class="row"><button class="btn" data-act="csv">学区・回る順の一覧をCSVで保存</button></div>
+      <p class="note">名簿は個人情報です。回り終えたら、上の「名簿を削除」で消してください。書き出したファイルも、使い終えたら端末から消してください。マイマップに読み込んだときは、地図の共有の範囲に気をつけてください。</p>
       ${names.map((n, i) => {
         const ps = inDistrict(n);
         return `<button class="district" data-district="${esc(n)}"><span class="dot" style="background:${color(i)}"></span>
@@ -205,6 +237,22 @@
     </div>`;
   }
 
+  // Googleマップの経路リンクは「目的地1＋経由地9」の10か所まで。出発地は省くと現在地になる。
+  // 訪問済み・不在の場所は飛ばし、まだの場所を順番どおり先頭から10か所渡す。
+  const NAV_MAX = 10;
+  function courseNavHtml(c) {
+    const left = c.stops.map((s, i) => ({ s, i })).filter(x => !stopFinished(x.s));
+    if (!left.length) return '<button class="btn nav" disabled>Googleマップでコースをナビ（全部回りました）</button>';
+    const go = left.slice(0, NAV_MAX), pt = x => `${(+x.s.lat).toFixed(6)},${(+x.s.lon).toFixed(6)}`;
+    const url = "https://www.google.com/maps/dir/?api=1&travelmode=driving"
+      + `&destination=${pt(go[go.length - 1])}`
+      + (go.length > 1 ? `&waypoints=${encodeURIComponent(go.slice(0, -1).map(pt).join("|"))}` : "");
+    const first = go[0].i + 1, last = go[go.length - 1].i + 1;
+    const range = go.length === c.stops.length ? "" : first === last ? `${first}番` : `${first}〜${last}番の未訪問${go.length}か所`;
+    return `<a class="btn nav" target="_blank" rel="noopener noreferrer" href="${url}">Googleマップでコースをナビ${range ? `<small>（${range}）</small>` : ""}</a>
+      ${left.length > NAV_MAX ? `<span class="note nav-note">Googleマップは10か所までなので、回り終えたらもう一度押すと続きが出ます</span>` : ""}`;
+  }
+
   function districtHtml() {
     const ps = inDistrict(district), route = district === NONE ? null : routeOf(district);
     let html = `<button class="btn" data-act="back">← 学区の一覧</button>
@@ -217,7 +265,8 @@
     const drive = sum(c.legs, l => l.sec), homes = sum(c.stops, s => s.homes);
     if (route.stale || missing.length) html += '<div class="warn">ルートを作った後に、位置が変わった人やルートに入っていない人がいます。「ルートを作り直す」を押してください。</div>';
     html += `<div class="tabs">${route.courses.map((x, i) => `<button class="btn ${i === course ? "active" : ""}" data-course="${i}"
-        style="border-color:${color(i)};${i === course ? `background:${color(i)}` : ""}">コース${i + 1}（${sum(x.stops, s => s.homes)}軒）${x.stops.every(stopFinished) ? " ✓" : ""}</button>`).join("")}</div>
+        style="border-color:${color(i)};${i === course ? `background:${color(i)}` : ""}">コース${i + 1}（${sum(x.stops, s => s.homes)}軒）${x.stops.every(stopFinished) ? " ✓" : ""}</button>`).join("")}
+        ${courseNavHtml(c)}</div>
       <div class="box"><b>コース${course + 1}</b>：${homes}軒・走行 ${km(sum(c.legs, l => l.m))}・運転 約${duration(drive)}
         <div class="row"><label>1軒あたり <input type="number" id="minutes" min="0" max="60" value="${minutes}"> 分</label> → 合計 約<b>${duration(drive + homes * minutes * 60)}</b></div>
         <div class="row"><button class="btn" data-act="csv">この学区の名簿をCSVで保存</button></div></div>`;
@@ -225,7 +274,7 @@
       <button class="num" data-act="focus" style="background:${color(course)}" title="地図で見る">${i + 1}</button>
       <div class="stop-body"><div class="row" style="margin:0;justify-content:space-between">
         <span class="leg">${!i ? "出発点" : c.legs[i - 1].m < 20 ? "前の場所のすぐ近く" : `前から ${c.legs[i - 1].m}m`}${s.homes > 1 ? `・この付近に${s.homes}軒` : ""}</span>
-        <a class="btn" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${s.lat},${s.lon}">ナビ</a></div>
+        <a class="btn" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${s.lat},${s.lon}">GoogleMapでナビ</a></div>
         ${s.people.map(id => personHtml(people.get(id))).join("")}</div></div>`).join("");
     return html + `<h2>ルートの作り直し</h2>${settingsHtml(route)}`;
   }
@@ -259,7 +308,7 @@
     stopPicking();
     list = await api(`/api/visit/lists/${id}`);
     people = new Map(list.people.map(p => [p.id, p]));
-    district = null; course = 0; focusStop = null;
+    district = null; course = 0; focusStop = null; editingAddr = null;
     localStorage.setItem("visit_list", id);
     render({ fit: true, top: true });
   }
@@ -279,21 +328,28 @@
     return people.get(id);
   }
 
+  let pickMark = null;         // 位置を直している人の、今の位置の印
   function stopPicking() {
     picking = null;
     $("pickBar").hidden = true;
+    $("pickCross").hidden = true;
     map.getContainer().style.cursor = "";
+    if (pickMark) { pickMark.remove(); pickMark = null; }
   }
   $("pickCancel").onclick = stopPicking;
-  map.on("click", run(async e => {
+  // スマホでは指で地図を押すと少しずれたり、地図が動いて「押した」と見なされないことがあるため、
+  // 地図を動かして中央の＋を合わせ「ここにする」でも指定できるようにしている
+  $("pickHere").onclick = () => placeAt(map.getCenter());
+  const placeAt = run(async latlng => {
     if (picking === null) return;
     const id = picking, before = people.get(id).district;
     stopPicking();
-    const p = await updatePerson(id, { lat: e.latlng.lat, lon: e.latlng.lng });
+    const p = await updatePerson(id, { lat: latlng.lat, lon: latlng.lng });
     list.routes.forEach(r => { if (r.district === before || r.district === p.district) r.stale = true; });
     render();
-    toast(`${p.name}さんの位置を直しました（${p.district ?? "学区の外"}）`);
-  }));
+    toast(`${p.name}さんの位置を直しました（${p.district ?? "学区の外"}）${routeOf(p.district ?? NONE) ? "。ルートへの反映は「ルートを作り直す」で" : ""}`, 5000);
+  });
+  map.on("click", e => placeAt(e.latlng));
 
   function saveCsv() {
     const place = new Map();
@@ -316,6 +372,26 @@
     a.download = `${list.name}_${district === null ? "小学校区別" : district || "学区不明"}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
+  // 書き出し（サーバーで作る。元の名簿の行はブラウザに送っていないため）
+  async function exportList(fmt, el) {
+    el.disabled = true;
+    try {
+      const res = await fetch(`/api/visit/lists/${list.id}/export?fmt=${fmt}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error(typeof j.detail === "string" ? j.detail : `エラー ${res.status}`);
+      }
+      const name = decodeURIComponent((res.headers.get("Content-Disposition") || "").match(/filename\*=UTF-8''([^;]+)/)?.[1] || `visit.${fmt}`);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await res.blob());
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    } finally { el.disabled = false; }
   }
 
   async function makeRoute() {
@@ -348,6 +424,7 @@
       course = Number(el.dataset.course); focusStop = null;
       return render({ fit: true });
     }
+    if (el.dataset.export) return exportList(el.dataset.export, el);
     const act = el.dataset.act;
     if (act === "back") { district = null; focusStop = null; return render({ fit: true, top: true }); }
     if (act === "csv") return saveCsv();
@@ -363,14 +440,41 @@
     if (act === "done" || act === "absent") {
       el.disabled = true;
       try { await updatePerson(id, { status: p.status === act ? "" : act }); } finally { render(); }
+    } else if (act === "addrEdit") {
+      editingAddr = id;
+      render();
+      $("panel").querySelector(`[data-person="${id}"] .addr-edit input`)?.focus();
+    } else if (act === "addrCancel") {
+      editingAddr = null;
+      render();
+    } else if (act === "addrSave") {
+      const box = el.closest(".addr-edit"), parts = box.querySelectorAll("[data-part]");
+      let change;
+      if (parts.length) {
+        change = { address_parts: Object.fromEntries([...parts].map(i => [i.dataset.part, i.value])) };
+        if (![...parts].some(i => i.value.trim() && !["address4", "address5"].includes(i.dataset.part))) return toast("住所を入れてください");
+      } else {
+        change = { address: box.querySelector("input[name=address]").value.trim(), building: box.querySelector("input[name=building]").value };
+        if (!change.address) return toast("住所を入れてください");
+      }
+      el.disabled = true;
+      try {
+        await updatePerson(id, change);
+        editingAddr = null;
+        toast(`${p.name}さんの住所を書き換えました（地図の位置はそのままです）`);
+      } finally { render(); }
     } else if (act === "note") {
       const note = prompt(`${p.name}さんの訪問メモ`, p.visit_note ?? "");
       if (note !== null) { await updatePerson(id, { visit_note: note }); render(); }
     } else if (act === "move") {
       picking = id;
-      $("pickText").textContent = `${p.name}さん（${p.address}）の正しい場所を、地図で押してください`;
+      $("pickText").textContent = `${p.name}さん（${p.address}）の正しい場所を地図で押すか、地図を動かして＋を合わせ「ここにする」`;
       $("pickBar").hidden = false;
+      $("pickCross").hidden = false;
       map.getContainer().style.cursor = "crosshair";
+      if (pickMark) pickMark.remove();
+      pickMark = p.lat === null ? null : L.circleMarker([p.lat, p.lon], { radius: 10, color: "#e65100", weight: 3, fill: false, dashArray: "3 3", interactive: false })
+        .bindTooltip("今の位置", { permanent: true, direction: "right", offset: [10, 0] }).addTo(map);
       if (p.lat !== null) map.setView([p.lat, p.lon], 17);
     }
   }));

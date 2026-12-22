@@ -267,6 +267,82 @@ class VisitFlowTests(unittest.TestCase):
         self.assertEqual((p["district"], p["geo_level"]), (None, "manual"))
         self.assertTrue(visit.get_list(self.list_id, ADMIN, self.db)["routes"][0]["stale"])
 
+    def test_address_and_position_are_edited_separately(self):
+        first = self.people()[0]
+        self.assertEqual(first["address_parts"], {"address1": "岡崎市", "address2": "緑丘", "address3": "1-2-3", "address4": "架空荘", "address5": "101"})
+        p = visit.update_person(first["id"], visit.PersonUpdate(address_parts={"address3": " 二丁目 5 ", "address5": ""}), EDITOR, self.db)
+        self.assertEqual((p["address"], p["building"], p["address_edited"]), ("岡崎市緑丘二丁目 5", "架空荘", True))
+        self.assertEqual((p["lat"], p["lon"], p["district"], p["geo_level"]),
+                         (first["lat"], first["lon"], first["district"], first["geo_level"]))   # 住所を変えても位置はそのまま
+        p = visit.update_person(first["id"], visit.PersonUpdate(lat=34.95, lon=137.2), ADMIN, self.db)
+        self.assertEqual((p["address"], p["building"]), ("岡崎市緑丘二丁目 5", "架空荘"))   # 位置を変えても住所はそのまま
+        for bad in ({"name": "x"}, {"address1": "", "address2": "", "address3": ""}):
+            with self.assertRaises(visit.HTTPException):
+                visit.update_person(first["id"], visit.PersonUpdate(address_parts=bad), EDITOR, self.db)
+        with self.assertRaises(visit.HTTPException):
+            visit.update_person(first["id"], visit.PersonUpdate(address="岡崎市"), EDITOR, self.db)
+
+    def test_list_imported_before_source_rows(self):
+        self.db.query(VisitList).update({"source_meta": None})
+        self.db.commit()
+        first = self.people()[0]
+        self.assertIsNone(first["address_parts"])
+        p = visit.update_person(first["id"], visit.PersonUpdate(address="  岡崎市 緑丘二丁目  ", building=""), EDITOR, self.db)
+        self.assertEqual((p["address"], p["building"], p["address_edited"]), ("岡崎市 緑丘二丁目", None, True))
+        with self.assertRaises(visit.HTTPException):
+            visit.update_person(first["id"], visit.PersonUpdate(address="   "), EDITOR, self.db)
+        data = visit.export_list(self.list_id, "csv", ADMIN, self.db).body.decode("utf-8-sig")
+        self.assertTrue(data.startswith("氏名,カナ,ランク"))
+        self.assertIn("岡崎市 緑丘二丁目", data)
+
+    def export(self, fmt):
+        return visit.export_list(self.list_id, fmt, ADMIN, self.db)
+
+    def test_export_keeps_roster_format(self):
+        first = self.people()[0]
+        visit.update_person(first["id"], visit.PersonUpdate(address_parts={"address3": "5-6"}), EDITOR, self.db)
+        visit.update_person(first["id"], visit.PersonUpdate(status="done", visit_note="=玄関は裏手"), EDITOR, self.db)
+        visit.make_route(self.list_id, visit.RouteRequest(district="試験小学校"), ADMIN, self.db)
+        res = self.export("csv")
+        self.assertEqual(res.headers["cache-control"], "no-store")
+        rows = list(visit.csv.reader(io.StringIO(res.body.decode("utf-8-sig"))))
+        original = list(visit.csv.reader(io.StringIO(ROSTER)))
+        for i in range(2):
+            self.assertEqual(rows[i][:12], original[i])                      # 見出しの行は元のまま
+        self.assertEqual(rows[2][12:16], ["小学校区", "コース", "回る順", "訪問結果"])
+        self.assertEqual(rows[3][:12], original[3][:8] + ["5-6"] + original[3][9:])   # 書き換えた住所が元の列に入る
+        self.assertEqual(rows[3][12], "試験小学校")
+        self.assertEqual(rows[3][15:18], ["訪問済み", rows[3][16], "編集者"])
+        self.assertIn("'=玄関は裏手", rows[3])                               # 足した列は計算式にならないように
+        self.assertEqual(rows[5][8], "10-4")
+        # そのまま読み込み直せる（足した列は「その他」に入るだけ）
+        again = visit.parse_roster(res.body)
+        self.assertEqual([(p["name"], p["address"]) for p in again],
+                         [("山田一郎", "岡崎市緑丘5-6"), ("鈴木二郎", "岡崎市緑丘１丁目２番地８号"), ("佐藤三郎", "岡崎市美合町入込10-4")])
+
+    def test_export_xlsx_and_shift_jis(self):
+        sheets = visit.xlsx_reader.read_sheets(self.export("xlsx").body)
+        self.assertEqual(len(sheets), 2)
+        self.assertEqual(sheets[0][3][0], "山田一郎")
+        self.assertEqual(sheets[0][3][4], "1行目\n2行目")
+        self.assertEqual(sheets[1][0][:3], ["小学校区", "人数", "訪問済み"])
+        self.assertEqual(sheets[1][-1][:2], ["合計", "3"])
+        self.assertEqual([p["name"] for p in visit.parse_roster(self.export("xlsx").body)], ["山田一郎", "鈴木二郎", "佐藤三郎"])
+        sjis = visit.import_list(upload(ROSTER, "cp932"), "", EDITOR, self.db)["id"]
+        self.assertTrue(visit.export_list(sjis, "csv", ADMIN, self.db).body.decode("cp932").startswith("氏名"))
+
+    def test_export_kml(self):
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(self.export("kml").body)
+        ns = {"k": "http://www.opengis.net/kml/2.2"}
+        marks = root.findall(".//k:Placemark", ns)
+        self.assertEqual(len(marks), 3)
+        self.assertEqual(marks[0].find("k:name", ns).text, "山田一郎")
+        lon, lat = map(float, marks[0].find(".//k:coordinates", ns).text.split(","))
+        self.assertAlmostEqual(lat, self.people()[0]["lat"], places=5)
+        with self.assertRaises(HTTPException):
+            self.export("pdf")
+
     def test_stored_encrypted(self):
         visit.update_person(self.people()[0]["id"], visit.PersonUpdate(visit_note="玄関は裏手"), EDITOR, self.db)
         visit.make_route(self.list_id, visit.RouteRequest(district="試験小学校"), ADMIN, self.db)

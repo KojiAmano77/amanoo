@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <title>あいさつ回り</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="/static/css/visit.css?v=1">
+<link rel="stylesheet" href="/static/css/visit.css?v=4">
 </head>
 <body>
 <div class="layout">
@@ -21,12 +21,13 @@
   <section id="mapArea">
     <div id="map"></div>
     <button class="btn" id="locateBtn">📍 現在地</button>
-    <div id="pickBar" hidden><span id="pickText"></span> <button class="btn" id="pickCancel">やめる</button></div>
+    <div id="pickCross" hidden aria-hidden="true"></div>
+    <div id="pickBar" hidden><span id="pickText"></span> <span class="pick-btns"><button class="btn primary" id="pickHere">ここにする</button> <button class="btn" id="pickCancel">やめる</button></span></div>
   </section>
 </div>
 <input type="file" id="csvFile" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
 <div id="toast" role="status" hidden></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="/static/js/visit.js?v=4"></script>
+<script src="/static/js/visit.js?v=9"></script>
 </body>
 </html>

@@ -13,6 +13,13 @@ header select { font-size: 1rem; padding: 7px; max-width: 320px; min-width: 0; f
 #map { position: absolute; inset: 0; z-index: 0; }
 #locateBtn { position: absolute; right: 10px; bottom: 28px; z-index: 5; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
 #pickBar { position: absolute; left: 50px; right: 60px; top: 10px; z-index: 5; background: #fff8e1; border: 2px solid #f9a825; border-radius: 8px; padding: 8px 10px; }
+#pickBar { font-size: .9rem; z-index: 1000; }
+#pickBar .pick-btns { display: inline-flex; gap: 6px; margin-top: 4px; }
+/* 位置を直すときの地図中央の＋（押しても地図の操作を邪魔しない） */
+#pickCross { position: absolute; left: 50%; top: 50%; width: 36px; height: 36px; margin: -18px 0 0 -18px; z-index: 900; pointer-events: none; }
+#pickCross::before, #pickCross::after { content: ""; position: absolute; background: #d81b60; box-shadow: 0 0 0 1.5px #fff; }
+#pickCross::before { left: 17px; top: 0; width: 2px; height: 36px; }
+#pickCross::after { top: 17px; left: 0; height: 2px; width: 36px; }
 
 .btn { display: inline-block; font: inherit; font-size: .95rem; padding: 8px 12px; border: 1px solid #aaa; border-radius: 6px; background: #fff; color: #222; text-decoration: none; cursor: pointer; white-space: nowrap; }
 .btn.primary { background: #1565c0; border-color: #1565c0; color: #fff; }
@@ -36,6 +43,9 @@ h2 { font-size: 1.15rem; margin: 8px 0; }
 
 .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .tabs .btn { border-width: 2px; }
+.tabs .btn.nav { border-width: 1px; border-color: #1a73e8; color: #1a73e8; font-weight: bold; }
+.tabs .btn.nav small { font-weight: normal; }
+.tabs .nav-note { flex-basis: 100%; margin: 0; }
 .tabs .btn.active { color: #fff; }
 
 .stop { display: flex; gap: 10px; background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 10px; margin: 8px 0; }
@@ -48,6 +58,11 @@ h2 { font-size: 1.15rem; margin: 8px 0; }
 .person + .person { border-top: 1px solid #eee; }
 .person .name { font-weight: bold; font-size: 1.05rem; }
 .person .addr { font-size: .95rem; }
+.link-btn { font: inherit; font-size: .85rem; background: none; border: 0; padding: 2px 4px; color: #1565c0; text-decoration: underline; cursor: pointer; white-space: nowrap; }
+.addr-edit { background: #f7f9fc; border: 1px solid #c5d3e8; border-radius: 6px; padding: 8px; margin: 4px 0; }
+.addr-edit label { display: block; font-size: .85rem; color: #555; margin-bottom: 6px; }
+.addr-edit input { display: block; width: 100%; font-size: 1rem; padding: 7px; margin-top: 2px; border: 1px solid #aaa; border-radius: 4px; }
+.addr-edit .note { margin: 2px 0 6px; font-size: .8rem; }
 .person .memo { font-size: .9rem; color: #444; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chip { display: inline-block; font-size: .78rem; font-weight: normal; padding: 1px 7px; border-radius: 9px; background: #e3e7ec; }
 .chip.warn-chip { background: #ffe0b2; }
