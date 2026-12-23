@@ -301,7 +301,7 @@ class VisitFlowTests(unittest.TestCase):
     def test_export_keeps_roster_format(self):
         first = self.people()[0]
         visit.update_person(first["id"], visit.PersonUpdate(address_parts={"address3": "5-6"}), EDITOR, self.db)
-        visit.update_person(first["id"], visit.PersonUpdate(status="done", visit_note="=玄関は裏手"), EDITOR, self.db)
+        visit.update_person(first["id"], visit.PersonUpdate(status="done", visit_note="=玄関は裏手", reaction="◎", roster_obtained=True), EDITOR, self.db)
         visit.make_route(self.list_id, visit.RouteRequest(district="試験小学校"), ADMIN, self.db)
         res = self.export("csv")
         self.assertEqual(res.headers["cache-control"], "no-store")
@@ -312,13 +312,28 @@ class VisitFlowTests(unittest.TestCase):
         self.assertEqual(rows[2][12:16], ["小学校区", "コース", "回る順", "訪問結果"])
         self.assertEqual(rows[3][:12], original[3][:8] + ["5-6"] + original[3][9:])   # 書き換えた住所が元の列に入る
         self.assertEqual(rows[3][12], "試験小学校")
-        self.assertEqual(rows[3][15:18], ["訪問済み", rows[3][16], "編集者"])
+        self.assertEqual(rows[3][15:18], ["訪問済み", "◎", "取得"])
+        self.assertEqual(rows[3][19], "編集者")
+        self.assertEqual(rows[4][15:18], ["未訪問", "", ""])
         self.assertIn("'=玄関は裏手", rows[3])                               # 足した列は計算式にならないように
         self.assertEqual(rows[5][8], "10-4")
         # そのまま読み込み直せる（足した列は「その他」に入るだけ）
         again = visit.parse_roster(res.body)
         self.assertEqual([(p["name"], p["address"]) for p in again],
                          [("山田一郎", "岡崎市緑丘5-6"), ("鈴木二郎", "岡崎市緑丘１丁目２番地８号"), ("佐藤三郎", "岡崎市美合町入込10-4")])
+
+    def test_reaction_and_roster(self):
+        ids = [p["id"] for p in self.people()]
+        visit.update_person(ids[0], visit.PersonUpdate(reaction="レ", roster_obtained=True), EDITOR, self.db)
+        p = visit.update_person(ids[1], visit.PersonUpdate(reaction="〇"), EDITOR, self.db)
+        self.assertEqual((p["reaction"], p["roster_obtained"]), ("〇", False))
+        p = visit.update_person(ids[1], visit.PersonUpdate(reaction=""), EDITOR, self.db)
+        self.assertEqual(p["reaction"], "")
+        with self.assertRaises(Exception):
+            visit.PersonUpdate(reaction="good")
+        total = visit.xlsx_reader.read_sheets(self.export("xlsx").body)[1]
+        self.assertEqual(total[0][6:], ["◎", "〇", "△", "レ", "×", "名簿"])
+        self.assertEqual(total[-1][6:], ["0", "0", "0", "1", "0", "1"])
 
     def test_export_xlsx_and_shift_jis(self):
         sheets = visit.xlsx_reader.read_sheets(self.export("xlsx").body)
@@ -329,7 +344,10 @@ class VisitFlowTests(unittest.TestCase):
         self.assertEqual(sheets[1][-1][:2], ["合計", "3"])
         self.assertEqual([p["name"] for p in visit.parse_roster(self.export("xlsx").body)], ["山田一郎", "鈴木二郎", "佐藤三郎"])
         sjis = visit.import_list(upload(ROSTER, "cp932"), "", EDITOR, self.db)["id"]
-        self.assertTrue(visit.export_list(sjis, "csv", ADMIN, self.db).body.decode("cp932").startswith("氏名"))
+        for person, mark in zip(visit.get_list(sjis, ADMIN, self.db)["people"], visit.REACTIONS):
+            visit.update_person(person["id"], visit.PersonUpdate(reaction=mark), EDITOR, self.db)
+        data = visit.export_list(sjis, "csv", ADMIN, self.db).body
+        self.assertTrue(data.decode("cp932").startswith("氏名"))        # 反応の印はどれもShift_JISにある文字
 
     def test_export_kml(self):
         import xml.etree.ElementTree as ET

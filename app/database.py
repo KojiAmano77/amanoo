@@ -205,6 +205,8 @@ class VisitPerson(Base):
     near_border = Column(Boolean, default=False, nullable=False)  # 学区の境目のすぐ近く
     status = Column(String(10), default="", nullable=False)       # "" 未訪問 / done 訪問済み / absent 不在
     visit_note = Column(EncryptedText(), nullable=True)
+    reaction = Column(EncryptedText(), nullable=True)     # 訪問したときの反応（◎ 〇 △ レ ×）。後で集計する
+    roster_obtained = Column(Boolean, default=False, nullable=False)  # 後援会名簿に住所・氏名を書いてもらえた
     visited_at = Column(DateTime, nullable=True)
     visited_by = Column(String(50), nullable=True)
 
@@ -305,6 +307,12 @@ def create_tables():
                 if "source_row" not in people_columns:
                     with engine.begin() as conn:
                         conn.execute(text("ALTER TABLE visit_people ADD COLUMN source_row TEXT NULL"))
+                if "reaction" not in people_columns:
+                    with engine.begin() as conn:
+                        conn.execute(text("ALTER TABLE visit_people ADD COLUMN reaction TEXT NULL"))
+                if "roster_obtained" not in people_columns:
+                    with engine.begin() as conn:
+                        conn.execute(text("ALTER TABLE visit_people ADD COLUMN roster_obtained BOOLEAN NOT NULL DEFAULT FALSE"))
                 if "address_edited" not in people_columns:
                     with engine.begin() as conn:
                         conn.execute(text("ALTER TABLE visit_people ADD COLUMN address_edited BOOLEAN NOT NULL DEFAULT FALSE"))

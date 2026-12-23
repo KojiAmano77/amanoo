@@ -80,6 +80,14 @@
   }
 
   const isDone = p => p.status === "done";
+  // 訪問したときの反応（後で集計する）。「名簿」は後援会名簿に住所・氏名を書いてもらえたか（反応とは別）
+  const REACTIONS = ["◎", "〇", "△", "レ", "×"];
+  function tallyHtml(ps) {
+    const n = REACTIONS.map(r => [r, ps.filter(p => p.reaction === r).length]);
+    const roster = ps.filter(p => p.roster_obtained).length;
+    if (!roster && n.every(([, c]) => !c)) return "";
+    return `<div class="tally">${n.map(([r, c]) => `<span>${r} ${c}</span>`).join("")}<span>名簿 ${roster}</span></div>`;
+  }
   const stopFinished = s => s.people.every(id => isDone(people.get(id)));
 
   function pinIcon(text, bg, finished, size = 28) {
@@ -203,7 +211,11 @@
         <button class="btn absent ${p.status === "absent" ? "on" : ""}" data-act="absent">不在</button>
         <button class="btn" data-act="note">メモ</button>
         <button class="btn" data-act="move">位置を直す</button>
-      </div></div>`;
+      </div>
+      ${p.status === "done" || p.reaction || p.roster_obtained ? `<div class="row result">
+        <label>反応 <select data-field="reaction">${["", ...REACTIONS].map(r => `<option value="${r}" ${p.reaction === r ? "selected" : ""}>${r || "－"}</option>`).join("")}</select></label>
+        <label>名簿 <select data-field="roster_obtained"><option value="">－</option><option value="1" ${p.roster_obtained ? "selected" : ""}>取得</option></select></label>
+      </div>` : ""}</div>`;
   }
 
   function overviewHtml() {
@@ -211,6 +223,7 @@
     const rough = all.filter(p => GEO_LABEL[p.geo_level]), border = all.filter(p => p.near_border && !GEO_LABEL[p.geo_level]);
     return `<h2>小学校区ごとの人数</h2>
       <p class="note">全${all.length}人 ／ 訪問済み ${all.filter(isDone).length}人。学区を押すと、名簿と回る順番が出ます。</p>
+      ${tallyHtml(all)}
       <div class="box"><b>結果を書き出す</b>
         <p class="note">${list.address_fields
           ? "読み込んだ名簿と同じ列・同じ順に、書き換えた住所を入れて出します。右端に小学校区・回る順・訪問結果・訪問メモ・位置（緯度・経度）の列を足しています。スマート選挙に読み込み直すときに右端の列が邪魔なら、消してから読み込んでください。"
@@ -256,7 +269,7 @@
   function districtHtml() {
     const ps = inDistrict(district), route = district === NONE ? null : routeOf(district);
     let html = `<button class="btn" data-act="back">← 学区の一覧</button>
-      <h2>${esc(district || "学区が分からない人")}（${ps.length}人・訪問済み ${ps.filter(isDone).length}人）</h2>`;
+      <h2>${esc(district || "学区が分からない人")}（${ps.length}人・訪問済み ${ps.filter(isDone).length}人）</h2>${tallyHtml(ps)}`;
     if (district === NONE) return html + '<p class="note">「位置を直す」で場所を指定すると、学区に入ります。</p>' + `<div class="box">${ps.map(personHtml).join("")}</div>`;
     if (!route) return html + settingsHtml(null) + `<div class="box">${ps.map(personHtml).join("")}</div>`;
 
@@ -364,9 +377,9 @@
     // Excelが計算式として扱わないよう、= などで始まる値には ' を付ける
     const cell = v => `"${String(v ?? "").replace(/^[=+@-]/, "'$&").replace(/"/g, '""')}"`;
     const status = { done: "訪問済み", absent: "不在" };
-    const lines = [["小学校区", "コース", "順番", "氏名", "カナ", "ランク", "年齢", "郵便番号", "住所", "建物・部屋", "メモ", "その他", "訪問", "訪問メモ", "位置の確認"],
+    const lines = [["小学校区", "コース", "順番", "氏名", "カナ", "ランク", "年齢", "郵便番号", "住所", "建物・部屋", "メモ", "その他", "訪問", "反応", "名簿", "訪問メモ", "位置の確認"],
       ...rows.map(({ p, at }) => [p.district ?? "不明", ...at, p.name, p.kana, p.rank, p.age, p.zipcode, p.address, p.building, p.memo, p.tag,
-        status[p.status], p.visit_note, [GEO_LABEL[p.geo_level], p.near_border && "学区の境目"].filter(Boolean).join("・")])];
+        status[p.status], p.reaction, p.roster_obtained ? "取得" : "", p.visit_note, [GEO_LABEL[p.geo_level], p.near_border && "学区の境目"].filter(Boolean).join("・")])];
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob(["﻿" + lines.map(l => l.map(cell).join(",")).join("\r\n")], { type: "text/csv" }));
     a.download = `${list.name}_${district === null ? "小学校区別" : district || "学区不明"}.csv`;
@@ -479,7 +492,15 @@
     }
   }));
 
-  $("panel").addEventListener("change", e => {
+  $("panel").addEventListener("change", run(async e => {
+    const field = e.target.dataset.field;
+    if (field) {
+      const id = Number(e.target.closest("[data-person]").dataset.person);
+      const value = field === "roster_obtained" ? e.target.value === "1" : e.target.value;
+      e.target.disabled = true;
+      try { await updatePerson(id, { [field]: value }); } finally { render(); }
+      return;
+    }
     if (e.target.id === "minutes") {
       minutes = Math.max(0, Number(e.target.value) || 0);
       localStorage.setItem("visit_minutes", minutes);
@@ -487,7 +508,7 @@
     }
     if (e.target.id === "perCourse") perCourse = Number(e.target.value) || perCourse;
     if (e.target.id === "onlyUnvisited") onlyUnvisited = e.target.checked;
-  });
+  }));
 
   $("listSelect").onchange = run(e => openList(Number(e.target.value)));
   $("uploadBtn").onclick = () => $("csvFile").click();

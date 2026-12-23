@@ -199,6 +199,8 @@ async def visit_page():
 class PersonUpdate(BaseModel):
     status: Optional[str] = Field(default=None, pattern="^(|done|absent)$")
     visit_note: Optional[str] = Field(default=None, max_length=1000)
+    reaction: Optional[str] = Field(default=None, pattern="^(|◎|〇|△|レ|×)$")
+    roster_obtained: Optional[bool] = None
     lat: Optional[float] = Field(default=None, ge=20, le=46)
     lon: Optional[float] = Field(default=None, ge=122, le=154)
     # 住所の書き換えは文字だけ。位置（ピン）は変えない。逆に位置を直しても住所は変えない（ユーザーの指定）
@@ -251,7 +253,7 @@ def _person_dict(p: VisitPerson, meta: Optional[dict] = None) -> dict:
         "zipcode": p.zipcode, "address": p.address, "building": p.building,
         "lat": p.latitude, "lon": p.longitude, "geo_level": p.geo_level,
         "district": p.district, "near_border": p.near_border,
-        "status": p.status, "visit_note": p.visit_note, "visited_at": _iso(p.visited_at), "visited_by": p.visited_by,
+        "status": p.status, "visit_note": p.visit_note, "reaction": p.reaction or "", "roster_obtained": bool(p.roster_obtained), "visited_at": _iso(p.visited_at), "visited_by": p.visited_by,
     }
 
 
@@ -322,6 +324,10 @@ def update_person(person_id: int, body: PersonUpdate, user: User = Depends(requi
         p.visited_by = user.username if body.status else None
     if body.visit_note is not None:
         p.visit_note = body.visit_note.strip()
+    if body.reaction is not None:
+        p.reaction = body.reaction or None
+    if body.roster_obtained is not None:
+        p.roster_obtained = body.roster_obtained
     meta = _meta(p.visit_list)
     if body.address_parts is not None:
         if not meta or not p.source_row:
@@ -418,7 +424,8 @@ def make_route(list_id: int, body: RouteRequest, user: User = Depends(require_ma
 STATUS_LABEL = {"done": "訪問済み", "absent": "不在", "": "未訪問"}
 GEO_LEVEL_LABEL = {"exact": "番地まで一致", "near": "近くの番地", "town": "町の中心（おおよそ）", "none": "位置が不明", "manual": "手で直した"}
 # 元の名簿の右に足す列
-RESULT_COLUMNS = ("小学校区", "コース", "回る順", "訪問結果", "訪問日時", "訪問した人", "訪問メモ", "住所の書き換え", "位置", "緯度", "経度")
+REACTIONS = ("◎", "〇", "△", "レ", "×")
+RESULT_COLUMNS = ("小学校区", "コース", "回る順", "訪問結果", "反応", "名簿", "訪問日時", "訪問した人", "訪問メモ", "住所の書き換え", "位置", "緯度", "経度")
 # 元の様式が無い名簿（この仕組みを入れる前に読み込んだもの）で使う列
 PLAIN_COLUMNS = ("氏名", "カナ", "ランク", "年齢", "メモ", "郵便番号", "住所", "建物・部屋", "その他")
 JST = timedelta(hours=9)
@@ -438,7 +445,8 @@ def _places(v: VisitList) -> Dict[int, tuple]:
 def _result_cells(p: VisitPerson, place: Dict[int, tuple]) -> list:
     ci, si = place.get(p.id, ("", ""))
     when = (p.visited_at + JST).strftime("%Y/%m/%d %H:%M") if p.visited_at else ""
-    return [p.district or "学区不明", ci, si, STATUS_LABEL.get(p.status, p.status), when, p.visited_by or "",
+    return [p.district or "学区不明", ci, si, STATUS_LABEL.get(p.status, p.status), p.reaction or "",
+            "取得" if p.roster_obtained else "", when, p.visited_by or "",
             p.visit_note or "", "書き換えた" if p.address_edited else "", GEO_LEVEL_LABEL.get(p.geo_level, p.geo_level),
             round(p.latitude, 6) if p.latitude is not None else "", round(p.longitude, 6) if p.longitude is not None else ""]
 
@@ -463,18 +471,20 @@ def export_rows(v: VisitList, people: List[VisitPerson]):
 
 
 def _summary_rows(people: List[VisitPerson]) -> list:
-    count: Dict[str, Dict[str, int]] = {}
+    """学区ごとの人数・訪問の結果・反応（◎〇△レ×）・名簿を取得できた数"""
+    def counts(ps):
+        n = len(ps)
+        done = sum(1 for p in ps if p.status == "done")
+        absent = sum(1 for p in ps if p.status == "absent")
+        return [n, done, absent, n - done - absent, f"{round(done * 100 / n) if n else 0}%"] \
+            + [sum(1 for p in ps if p.reaction == r) for r in REACTIONS] + [sum(1 for p in ps if p.roster_obtained)]
+    groups: Dict[str, List[VisitPerson]] = {}
     for p in people:
-        c = count.setdefault(p.district or "学区不明", {"": 0, "done": 0, "absent": 0})
-        c[p.status if p.status in c else ""] += 1
-    rows = [["小学校区", "人数", "訪問済み", "不在", "未訪問", "訪問済みの割合"]]
-    for d, c in sorted(count.items(), key=lambda kv: (kv[0] == "学区不明", -sum(kv[1].values()), kv[0])):
-        n = sum(c.values())
-        rows.append([d, n, c["done"], c["absent"], c[""], f"{round(c['done'] * 100 / n)}%"])
-    total = len(people)
-    done = sum(1 for p in people if p.status == "done")
-    rows.append(["合計", total, done, sum(1 for p in people if p.status == "absent"),
-                 total - done - sum(1 for p in people if p.status == "absent"), f"{round(done * 100 / total) if total else 0}%"])
+        groups.setdefault(p.district or "学区不明", []).append(p)
+    rows = [["小学校区", "人数", "訪問済み", "不在", "未訪問", "訪問済みの割合", *REACTIONS, "名簿"]]
+    for d, ps in sorted(groups.items(), key=lambda kv: (kv[0] == "学区不明", -len(kv[1]), kv[0])):
+        rows.append([d] + counts(ps))
+    rows.append(["合計"] + counts(people))
     return rows
 
 
@@ -513,7 +523,8 @@ def _kml_bytes(v: VisitList, people: List[VisitPerson]) -> bytes:
             continue
         ci, si = place.get(p.id, ("", ""))
         data = [("氏名", p.name), ("カナ", p.kana), ("住所", p.address), ("建物・部屋", p.building), ("小学校区", p.district or "学区不明"),
-                ("ランク", p.rank), ("メモ", p.memo), ("訪問結果", STATUS_LABEL.get(p.status, p.status)), ("訪問メモ", p.visit_note),
+                ("ランク", p.rank), ("メモ", p.memo), ("訪問結果", STATUS_LABEL.get(p.status, p.status)),
+                ("反応", p.reaction), ("名簿", "取得" if p.roster_obtained else ""), ("訪問メモ", p.visit_note),
                 ("コース", ci), ("回る順", si), ("位置", GEO_LEVEL_LABEL.get(p.geo_level, p.geo_level))]
         desc = "<br>".join(f"{x(k)}：{x(val)}" for k, val in data[2:] if val not in (None, ""))
         out.append(f"<Placemark><name>{x(p.name)}</name><styleUrl>#s_{p.status or 'todo'}</styleUrl>"
@@ -540,9 +551,9 @@ def export_list(list_id: int, fmt: str = "xlsx", user: User = Depends(require_ma
         if fmt == "csv":
             data, media = _csv_bytes(header, body, n_source, (meta or {}).get("encoding", "utf-8-sig")), "text/csv"
         else:
-            widths = [None] * n_source + [12, 6, 6, 9, 16, 10, 30, 10, 14, 11, 11]
+            widths = [None] * n_source + [12, 6, 6, 9, 6, 6, 16, 10, 30, 10, 14, 11, 11]
             data = xlsx_writer.write_workbook([("名簿と訪問結果", header + body, len(header), widths),
-                                               ("学区別の集計", _summary_rows(people), 1, [16, 8, 9, 8, 8, 14])])
+                                               ("学区別の集計", _summary_rows(people), 1, [16, 8, 9, 8, 8, 14, 6, 6, 6, 6, 6, 8])])
             media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     filename = f"{v.name}_訪問結果_{stamp}.{fmt}"
     return Response(content=data, media_type=media, headers={
