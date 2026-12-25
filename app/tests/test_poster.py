@@ -1,11 +1,13 @@
 import asyncio
 import io
+import json
 import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import unquote
 
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import create_engine
@@ -240,3 +242,65 @@ class PosterFlowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PosterExportTests(unittest.TestCase):
+    """写真の位置で精度を上げたKMZの書き出し"""
+    MYMAP = """<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+    <Placemark><name>O155</name><description><![CDATA[\ufeff投票区: 第22投票区<br>住所: 岡崎市竜美台1丁目1番地<br>ヒント: 正門南植込み]]></description>
+      <Point><coordinates>137.1750000,34.9380000,0</coordinates></Point></Placemark>
+    <Placemark><name>O156</name><description><![CDATA[投票区: 第22投票区<br>住所: 岡崎市竜美台2丁目<br>自由に書いた文]]></description>
+      <Point><coordinates>137.1760000,34.9390000,0</coordinates></Point></Placemark>
+    <Placemark><name>O157</name><description>投票区: 第23投票区</description>
+      <Point><coordinates>137.1770000,34.9400000,0</coordinates></Point></Placemark>
+    <Placemark><name>O158</name><description>投票区: 第23投票区</description>
+      <Point><coordinates>137.1780000,34.9410000,0</coordinates></Point></Placemark>
+    </Document></kml>""".encode("utf-8")
+
+    def setUp(self):
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine, tables=[
+            Base.metadata.tables[t] for t in ("users", "poster_elections", "poster_boards", "poster_photos")])
+        self.db = sessionmaker(bind=engine)()
+        self.tmp = tempfile.TemporaryDirectory()
+        poster.PHOTO_DIR = self.tmp.name
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(self.db.close)
+        e = run(poster.create_election(poster.ElectionCreate(name="市議選"), MANAGER, self.db))
+        self.eid, self.token = e["id"], e["token"]
+        run(poster.import_boards(self.eid, upload(self.MYMAP, "a.kml"), MANAGER, self.db))
+        self.ids = {b["number"]: b["id"] for b in run(poster.get_report_data(self.token, self.db))["boards"]}
+
+    def send(self, number, lat, lon, acc):
+        run(poster.upload_photo(self.token, upload(JPEG, "p.jpg"), "山田", lat, lon, acc, "岡崎市竜美台1丁目1-5",
+                                self.ids[number], self.db))
+
+    def export(self):
+        res = run(poster.export_boards(self.eid, MANAGER, self.db))
+        with zipfile.ZipFile(io.BytesIO(res.body)) as z:
+            return res, z.read("doc.kml")
+
+    def test_photo_position_replaces_and_original_columns_stay(self):
+        self.send("O155", 34.9381234, 137.1751234, 25)       # 使う（誤差が小さい方）
+        self.send("O155", 34.9389999, 137.1759999, 8)
+        self.send("O156", 34.9391000, 137.1761000, 85)       # 誤差が大きいので使わない
+        self.send("O157", 34.9800000, 137.2000000, 5)        # 掲示板から離れすぎ（別の掲示板に付けた等）
+        with self.assertRaises(HTTPException):
+            run(poster.export_boards(self.eid, MEMBER, self.db))
+        res, kml = self.export()
+        self.assertEqual(res.headers["cache-control"], "no-store")
+        self.assertEqual(json.loads(unquote(res.headers["x-export-summary"])),
+                         {"total": 4, "updated": 1, "skipped": 2, "no_photo": 1})
+        # 書き出したKMZを、そのまま取り込み直せる（マイマップに戻すのと同じ形）
+        back = {b["number"]: b for b in poster.parse_kml_boards(kml, "x.kmz")}
+        self.assertEqual((round(back["O155"]["lat"], 7), round(back["O155"]["lon"], 7)), (34.9389999, 137.1759999))
+        self.assertEqual((back["O156"]["lat"], back["O157"]["lat"], back["O158"]["lat"]), (34.939, 34.94, 34.941))
+        f = {x["key"]: x["value"] for x in poster.board_fields(back["O155"]["description"])}
+        self.assertEqual((f["投票区"], f["住所"], f["ヒント"]), ("第22投票区", "岡崎市竜美台1丁目1番地", "正門南植込み"))
+        self.assertEqual((f["位置"], f["位置の誤差m"], f["元の緯度"], f["撮影した人"], f["写真の枚数"]),
+                         ("写真で更新", "8", "34.9380000", "山田", "2"))
+        f = {x["key"]: x["value"] for x in poster.board_fields(back["O156"]["description"])}
+        self.assertEqual((f["位置"], f["位置を更新しなかった理由"]), ("元のまま", "写真のGPSの誤差が大きい（±85m）"))
+        self.assertIn("自由に書いた文", back["O156"]["description"])
+        f = {x["key"]: x["value"] for x in poster.board_fields(back["O157"]["description"])}
+        self.assertIn("500m以上離れている", f["位置を更新しなかった理由"])

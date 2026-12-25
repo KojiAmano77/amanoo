@@ -81,7 +81,8 @@
         <div class="actions">
           ${canManage ? `<button class="sbtn primary" data-act="import">KML/KMZを取り込む</button>
             <button class="sbtn primary" data-act="group">グループ分け</button>
-            ${e.groups.length ? `<button class="sbtn primary" data-act="groupedit">組を地図で調整</button>` : ""}` : ""}
+            ${e.groups.length ? `<button class="sbtn primary" data-act="groupedit">組を地図で調整</button>` : ""}
+            ${e.board_count ? `<button class="sbtn primary" data-act="export" title="写真を撮った掲示板は、撮った場所（掲示板の目の前）の座標にして書き出します。マイマップに戻せます">位置を更新したKMZを書き出す</button>` : ""}` : ""}
           <button class="sbtn" data-act="photos">${openPhotos.has(e.id) ? "写真を閉じる" : "写真を見る"}</button>
           ${canManage ? `
             <button class="sbtn" data-act="toggle">${e.is_active ? "受付を終了" : "受付を再開"}</button>
@@ -284,6 +285,27 @@
         toast(count ? `${count}グループに分けました` : "グループ分けを解除しました");
         await load();
         if (geElection === e.id) openGroupEditor(elections.find(x => x.id === e.id));
+      } else if (act === "export") {
+        // 写真の位置で精度を上げた掲示板の一覧（投票区・住所・ヒントなど元の項目はそのまま）
+        btn.disabled = true;
+        try {
+          const res = await fetch(`/api/poster/elections/${e.id}/export.kmz`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+          if (!res.ok) {
+            const j = await res.json().catch(() => ({}));
+            throw new Error(typeof j.detail === "string" ? j.detail : `エラー ${res.status}`);
+          }
+          const name = decodeURIComponent((res.headers.get("Content-Disposition") || "").match(/filename\*=UTF-8''([^;]+)/)?.[1] || "poster_boards.kmz");
+          const sum = JSON.parse(decodeURIComponent(res.headers.get("X-Export-Summary") || "%7B%7D"));
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(await res.blob());
+          a.download = name;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+          toast(`書き出しました。全${sum.total}か所のうち、写真の位置に更新 ${sum.updated}か所・`
+            + `写真はあるが元のまま ${sum.skipped}か所（GPSの誤差が大きい等）・写真なし ${sum.no_photo}か所`, 9000);
+        } finally { btn.disabled = false; }
       } else if (act === "groupedit") {
         openGroupEditor(e);
       } else if (act === "photos") {

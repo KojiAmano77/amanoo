@@ -4,6 +4,7 @@
 - 報告（合言葉付きURL、ログイン不要）: 写真を撮って送ると、選んだ掲示板が「貼り終わり」になる
 """
 import io
+import json
 import math
 import os
 import random
@@ -13,10 +14,12 @@ import unicodedata
 import uuid
 import zipfile
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, List, Optional
+from urllib.parse import quote
+from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -638,3 +641,99 @@ async def get_photo(token: str, photo_id: int, db: Session = Depends(get_db)):
     if not photo or not os.path.exists(_photo_path(photo.file_name)):
         raise HTTPException(status_code=404, detail="写真が見つかりません")
     return FileResponse(_photo_path(photo.file_name), media_type="image/jpeg")
+
+
+# ---------------------------------------------------------------- 書き出し（写真の位置で精度を上げたKMZ。マイマップに戻す）
+
+# 写真の位置を使う条件。GPSの誤差が大きい写真（屋内・電波の悪い所）や、掲示板から離れすぎた写真
+# （別の掲示板に付けてしまった等）は使わず、元の位置のままにする
+EXPORT_MAX_ACCURACY_M = 30
+EXPORT_MAX_DISTANCE_M = 500
+_JST = timedelta(hours=9)
+
+
+def _best_photo(board: PosterBoard, photos: List[PosterPhoto]):
+    """掲示板の位置に使う写真と、使わなかった理由。いちばん誤差の小さい写真（同じなら新しい方）を選ぶ"""
+    with_pos = [p for p in photos if p.latitude is not None and p.longitude is not None]
+    if not photos:
+        return None, ""
+    if not with_pos:
+        return None, "写真に位置情報が無い"
+    near = [p for p in with_pos if _distance_m(p.latitude, p.longitude, board.latitude, board.longitude) <= EXPORT_MAX_DISTANCE_M]
+    if not near:
+        return None, f"写真が掲示板から{EXPORT_MAX_DISTANCE_M}m以上離れている"
+    good = [p for p in near if p.accuracy_m is not None and p.accuracy_m <= EXPORT_MAX_ACCURACY_M]
+    if not good:
+        best = min((p.accuracy_m for p in near if p.accuracy_m is not None), default=None)
+        return None, f"写真のGPSの誤差が大きい（±{round(best)}m）" if best is not None else "写真のGPSの誤差が分からない"
+    return min(good, key=lambda p: (p.accuracy_m, -(p.created_at or datetime.min).timestamp())), ""
+
+
+def build_export_kml(election: PosterElection, boards: List[PosterBoard], photos: List[PosterPhoto]):
+    """(KMLの文字列, 集計)。元のピン名・説明の項目（投票区・住所・ヒントなど）はそのまま残し、右に結果の項目を足す"""
+    by_board: Dict[int, List[PosterPhoto]] = {}
+    for p in photos:
+        if p.board_id is not None:
+            by_board.setdefault(p.board_id, []).append(p)
+    x = lambda v: escape("" if v is None else str(v))
+    stamp = (datetime.utcnow() + _JST).strftime("%Y/%m/%d")
+    out = ['<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document>',
+           f"<name>{x(election.name)}（写真で位置を更新 {stamp}）</name>"]
+    for sid, icon in (("photo", "grn-circle"), ("orig", "ylw-circle")):
+        out.append(f'<Style id="{sid}"><IconStyle><Icon><href>https://maps.google.com/mapfiles/kml/paddle/{icon}.png</href></Icon></IconStyle></Style>')
+    summary = {"total": len(boards), "updated": 0, "skipped": 0, "no_photo": 0}
+    for b in boards:
+        ps = by_board.get(b.id, [])
+        best, reason = _best_photo(b, ps)
+        fields = board_fields(b.description)
+        field_keys = {f["key"] for f in fields}
+        # 「名前: 値」になっていない説明の行（自由に書いた文）は、説明欄に残す
+        free = [l for l in (b.description or "").replace("\ufeff", "").splitlines()
+                if l.strip() and not (_FIELD_RE.match(l) and _FIELD_RE.match(l).group(2).strip())]
+        lat, lon = (best.latitude, best.longitude) if best else (b.latitude, b.longitude)
+        if best:
+            summary["updated"] += 1
+        elif ps:
+            summary["skipped"] += 1
+        else:
+            summary["no_photo"] += 1
+        first = min(ps, key=lambda p: p.created_at or datetime.min) if ps else None
+        added = [
+            ("位置", "写真で更新" if best else "元のまま"),
+            ("位置の誤差m", round(best.accuracy_m) if best else ""),
+            ("元の位置からのずれm", round(_distance_m(lat, lon, b.latitude, b.longitude)) if best else ""),
+            ("元の緯度", f"{b.latitude:.7f}"), ("元の経度", f"{b.longitude:.7f}"),
+            ("撮影した人", best.reporter if best else (first.reporter if first else "")),
+            ("撮影日時", ((best or first).created_at + _JST).strftime("%Y/%m/%d %H:%M") if (best or first) and (best or first).created_at else ""),
+            ("撮影地点の住所", best.address if best else ""),
+            ("写真の枚数", len(ps)),
+            ("位置を更新しなかった理由", reason),
+        ]
+        data = [(f["key"], f["value"]) for f in fields] + [(k, v) for k, v in added if k not in field_keys]
+        out.append(f"<Placemark><name>{x(b.name)}</name><styleUrl>#{'photo' if best else 'orig'}</styleUrl>"
+                   + (f"<description>{x(chr(10).join(free))}</description>" if free else "")
+                   + "<ExtendedData>" + "".join(f'<Data name="{x(k)}"><value>{x(v)}</value></Data>' for k, v in data)
+                   + f"</ExtendedData><Point><coordinates>{lon:.7f},{lat:.7f}</coordinates></Point></Placemark>")
+    out.append("</Document></kml>")
+    return "".join(out), summary
+
+
+@router.get("/api/poster/elections/{election_id}/export.kmz")
+async def export_boards(election_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """掲示板の一覧をKMZで書き出す。写真を撮った掲示板は、撮った場所（掲示板の目の前）の座標にする"""
+    _require_manager(current_user)
+    election = _get_election(db, election_id)
+    boards = db.query(PosterBoard).filter(PosterBoard.election_id == election.id).order_by(PosterBoard.sort_key).all()
+    if not boards:
+        raise HTTPException(status_code=400, detail="掲示板が取り込まれていません")
+    photos = db.query(PosterPhoto).filter(PosterPhoto.election_id == election.id).all()
+    kml, summary = build_export_kml(election, boards, photos)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("doc.kml", kml)
+    name = f"{election.name}_位置更新_{(datetime.utcnow() + _JST):%Y%m%d}.kmz"
+    return Response(content=buf.getvalue(), media_type="application/vnd.google-earth.kmz", headers={
+        "Content-Disposition": f"attachment; filename=\"poster_boards.kmz\"; filename*=UTF-8''{quote(name)}",
+        "X-Export-Summary": quote(json.dumps(summary)),
+        "Cache-Control": "no-store",
+    })

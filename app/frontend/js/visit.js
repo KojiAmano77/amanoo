@@ -143,34 +143,39 @@
     }
   }
 
-  // 現在地：押すと追いかけ続け（緑色・「止める」表示）、もう一度押すと止める
-  let watchId = null, me = null;
-  function stopLocate() {
-    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-    watchId = null;
-    if (me) me.remove();
-    me = null;
-    $("locateBtn").classList.remove("on");
-    $("locateBtn").textContent = "📍 現在地";
-  }
-  $("locateBtn").onclick = () => {
-    if (watchId !== null) return stopLocate();
-    if (!navigator.geolocation) return toast("この端末では現在地を使えません");
-    $("locateBtn").classList.add("on");
-    $("locateBtn").textContent = "📍 現在地を止める";
+  // 現在地：ページを開いたときから青い●で表示し、動きに合わせて追いかける。
+  // ボタンを押すと、現在地を地図の真ん中にする（開いたときは名簿の場所を見せたいので、勝手には動かさない）
+  let watchId = null, me = null, centerNext = false;
+  function startLocate(byUser) {
+    if (!navigator.geolocation) return byUser && toast("この端末では現在地を使えません");
+    centerNext = byUser;
+    if (watchId !== null) return;
     watchId = navigator.geolocation.watchPosition(pos => {
       const at = [pos.coords.latitude, pos.coords.longitude];
       if (me) me.setLatLng(at);
-      else {
-        me = L.circleMarker(at, { radius: 9, color: "#fff", weight: 3, fillColor: "#2979ff", fillOpacity: 1, interactive: false }).addTo(map);
+      else me = L.circleMarker(at, { radius: 9, color: "#fff", weight: 3, fillColor: "#2979ff", fillOpacity: 1, interactive: false }).addTo(map);
+      if (centerNext) {
+        centerNext = false;
         map.setView(at, Math.max(map.getZoom(), 16));
       }
     }, err => {
-      // 許可されていないときは追いかけを止めて、ボタンを元に戻す（一時的に取れないだけなら続ける）
-      if (err.code === err.PERMISSION_DENIED) stopLocate();
-      toast("現在地を取得できません。位置情報の許可を確認してください");
+      // 許可されていないときは止める（次にボタンを押したときにもう一度試す）。知らせるのはボタンを押したときだけ
+      if (err.code === err.PERMISSION_DENIED) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+        if (me) { me.remove(); me = null; }
+      }
+      if (centerNext) {
+        centerNext = false;
+        toast("現在地を取得できません。位置情報の許可を確認してください");
+      }
     }, { enableHighAccuracy: true, maximumAge: 5000 });
+  }
+  $("locateBtn").onclick = () => {
+    if (me) return map.setView(me.getLatLng(), Math.max(map.getZoom(), 16));
+    startLocate(true);
   };
+  startLocate(false);
 
   // ---------------------------------------------------------------- 左の欄
 

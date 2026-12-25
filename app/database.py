@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, Column, Integer, String, DateTime, Text, ForeignKey, Float, Boolean, inspect, text
+from sqlalchemy import create_engine, Column, Integer, String, DateTime, Text, ForeignKey, Float, Double, Boolean, inspect, text
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship
@@ -136,8 +136,8 @@ class PosterBoard(Base):
     number = Column(String(50), nullable=False)       # 掲示板番号（ピン名の先頭の番号。無ければピン名）
     name = Column(String(255), nullable=False)        # ピン名そのまま
     description = Column(Text, nullable=True)         # ピンの説明（住所など）
-    latitude = Column(Float, nullable=False)
-    longitude = Column(Float, nullable=False)
+    latitude = Column(Double, nullable=False)        # 倍精度（FLOATだと経度で最大1m強ずれる）
+    longitude = Column(Double, nullable=False)
     sort_key = Column(Integer, default=0, nullable=False)
     group_no = Column(Integer, nullable=True)         # 手分けするグループ（1〜）。距離の近い掲示板どうしでまとめる
 
@@ -153,8 +153,8 @@ class PosterPhoto(Base):
     election_id = Column(Integer, ForeignKey("poster_elections.id"), nullable=False, index=True)
     board_id = Column(Integer, ForeignKey("poster_boards.id"), nullable=True, index=True)
     reporter = Column(String(50), nullable=False)
-    latitude = Column(Float, nullable=True)
-    longitude = Column(Float, nullable=True)
+    latitude = Column(Double, nullable=True)         # 撮影した場所（掲示板の目の前）。倍精度
+    longitude = Column(Double, nullable=True)
     accuracy_m = Column(Float, nullable=True)
     address = Column(String(255), nullable=True)
     distance_m = Column(Float, nullable=True)         # 撮影位置から掲示板までの距離
@@ -293,6 +293,15 @@ def create_tables():
                                     ), {"d": dist, "id": row[0]})
                             except Exception:
                                 pass
+            for table in ("poster_boards", "poster_photos"):
+                # 座標を FLOAT（単精度）から DOUBLE へ。単精度だと経度で最大1m強ずれ、写真で直した位置の精度が落ちる
+                if table in inspector.get_table_names() and engine.dialect.name == "mysql":
+                    types = {c["name"]: str(c["type"]).upper() for c in inspector.get_columns(table)}
+                    for col, null in (("latitude", "NULL" if table == "poster_photos" else "NOT NULL"),
+                                      ("longitude", "NULL" if table == "poster_photos" else "NOT NULL")):
+                        if types.get(col, "").startswith("FLOAT"):
+                            with engine.begin() as conn:
+                                conn.execute(text(f"ALTER TABLE {table} MODIFY {col} DOUBLE {null}"))
             if "poster_boards" in inspector.get_table_names():
                 board_columns = {column["name"] for column in inspector.get_columns("poster_boards")}
                 if "group_no" not in board_columns:
